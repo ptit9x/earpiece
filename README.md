@@ -8,6 +8,8 @@ Earpiece AI is a Chrome extension (Manifest V3) that listens to your call, trans
   <img src="earpiece-panel.png" alt="Earpiece AI — Side Panel" width="320" />
 </p>
 
+Requires **Google Chrome 135 or newer** for speech recognition from captured tab audio.
+
 ## How it works
 
 1. Open a meeting (Meet / Zoom / Teams) — click the Earpiece AI toolbar icon to open the **side panel**.
@@ -61,6 +63,12 @@ pnpm type-check   # tsc -b across all packages
 ```
 
 **Load unpacked:** `chrome://extensions` → Developer mode → *Load unpacked* → select `dist/`.
+
+After rebuilding, click **Reload** on Earpiece in `chrome://extensions`, refresh the meeting tab, open the extension from that tab, and click **Start listening**. Play remote speech in the meeting: the transcript should follow the tab audio, not your microphone. Set the recognition language to match the call. Google Meet captions can take precedence when enabled.
+
+If nothing appears, check the error shown in the panel and that the meeting tab is actually playing audio. Chrome's Web Speech service requires a working network connection. AI provider keys are needed for suggestions/translation, not basic transcription.
+
+Run audio-routing regressions with `pnpm -F chrome-extension test`.
 
 ### Project structure
 

@@ -77,6 +77,7 @@ chrome.runtime.onConnect.addListener(port => {
 // ---------------------------------------------------------------- messages
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg?.target === 'offscreen' || msg?.panel === true) return;
   handleMessage(msg, sender)
     .then(result => sendResponse({ ok: true, ...result }))
     .catch(err => sendResponse({ ok: false, error: String(err?.message || err) }));
@@ -111,15 +112,18 @@ async function handleMessage(msg, sender) {
       return stopListening();
 
     case 'transcript-final':
+      if (state.source !== 'speech') return {};
       onTranscript({
         text: msg.text,
         confidence: msg.confidence || 0,
         ts: msg.ts || Date.now(),
         durationMs: msg.durationMs || 0,
+        speaker: 'remote',
       });
       return {};
 
     case 'transcript-interim':
+      if (state.source !== 'speech') return {};
       state.lastInterimTs = Date.now();
       broadcast({ type: 'interim', text: msg.text });
       return {};
@@ -198,26 +202,22 @@ function mirrorConfig(cfg) {
 // ---------------------------------------------------------------- lifecycle
 
 async function startListening(tabId) {
-  const cfg = await getConfig();
+  if (state.listening) return { listening: true };
   if (!tabId) throw new Error('No meeting tab to listen to.');
 
-  // Validate that the target tab is actually a meeting page.
-  let tab;
-  try {
-    tab = await chrome.tabs.get(tabId);
-  } catch {
-    throw new Error('Cannot access the tab. Is it still open?');
-  }
-  const url = tab?.url || '';
-  const isMeeting = /meet\.google\.com|\.zoom\.us|\.teams\.microsoft\.com/.test(url);
-  if (!isMeeting) {
-    console.warn('[Earpiece] tab is not a meeting page:', url);
-    throw new Error(
-      `Active tab is not a meeting page (${url.slice(0, 60)}…). ` +
-        'Switch to the Google Meet / Zoom / Teams tab and try again.',
-    );
-  }
-  console.log('[Earpiece] startListening tabId=', tabId, 'url=', url.slice(0, 60));
+  // Request the stream ID before storage reads or offscreen creation so the
+  // user-triggered start message reaches tabCapture without extra awaits.
+  const streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tabId });
+  const cfg = await getConfig();
+  const tab = await chrome.tabs.get(tabId);
+  const url = new URL(tab.url || 'about:blank');
+  const isMeeting =
+    url.hostname === 'meet.google.com' ||
+    url.hostname === 'zoom.us' ||
+    url.hostname.endsWith('.zoom.us') ||
+    url.hostname === 'teams.microsoft.com' ||
+    url.hostname.endsWith('.teams.microsoft.com');
+  if (!isMeeting) throw new Error('Switch to a Google Meet, Zoom, or Teams meeting tab and try again.');
 
   state.tabId = tabId;
   state.buffer = new ConversationBuffer({
@@ -229,33 +229,30 @@ async function startListening(tabId) {
   state.debugAllRemote = Boolean(cfg.debugAllRemote);
   mirrorConfig(cfg);
 
-  // Tab audio: used as a remote-voice gate so we can tell "someone else
-  // spoke" from "the user spoke". Failure here is not fatal; without it
-  // every segment is treated as remote.
-  try {
-    await ensureOffscreen();
-    console.log('[Earpiece] offscreen doc ready');
-    const streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tabId });
-    console.log('[Earpiece] got streamId:', streamId?.slice(0, 20), '…');
-    await chrome.runtime.sendMessage({ target: 'offscreen', type: 'start-capture', streamId });
-    console.log('[Earpiece] tab capture started');
-  } catch (err) {
-    console.warn('[Earpiece] tab capture failed:', err);
-  }
-
-  // Both sources start. Captions take over as soon as any arrive; until then
-  // Web Speech is the only thing producing a transcript at all.
   state.source = 'speech';
   state.lastCaptionTs = 0;
+  state.activity = [];
+  captionState.clear();
+  state.translations.clear();
+  try {
+    await ensureOffscreen();
+    const capture = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'start-capture', streamId });
+    if (!capture?.ok) throw new Error(capture?.error || 'Could not capture meeting audio.');
+    const recognition = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'start-stt', config: cfg });
+    if (!recognition?.ok) throw new Error(recognition?.error || 'Could not start meeting transcription.');
+    state.listening = true;
+    await setConfig({ listening: true });
+  } catch (error) {
+    await stopListening();
+    throw error;
+  }
 
   // Try sending start-captions to the content script. If the content script
   // is not loaded (extension was reloaded but the tab wasn't refreshed),
   // inject it dynamically via chrome.scripting and retry.
-  let captionsStarted = false;
   try {
     const r = await chrome.tabs.sendMessage(tabId, { type: 'start-captions' });
     console.log('[Earpiece] start-captions result:', r);
-    captionsStarted = true;
   } catch (e) {
     console.warn('[Earpiece] start-captions failed, injecting content script…', e);
     try {
@@ -268,18 +265,11 @@ async function startListening(tabId) {
       await new Promise(resolve => setTimeout(resolve, 500));
       const r = await chrome.tabs.sendMessage(tabId, { type: 'start-captions' });
       console.log('[Earpiece] start-captions result (after inject):', r);
-      captionsStarted = true;
     } catch (e2) {
       console.warn('[Earpiece] content script injection failed:', e2);
     }
   }
-  const sttResult = await chrome.runtime
-    .sendMessage({ target: 'offscreen', type: 'start-stt', config: cfg })
-    .catch(e => console.warn('[Earpiece] start-stt failed:', e));
-  console.log('[Earpiece] start-stt result:', sttResult);
   broadcast({ type: 'debug-mode', on: state.debugAllRemote });
-  state.listening = true;
-  await setConfig({ listening: true });
   broadcast({ type: 'status', status: 'listening' });
   console.log('[Earpiece] now listening — source:', state.source, 'sttLang:', cfg.sttLang);
   return { listening: true };
@@ -288,6 +278,7 @@ async function startListening(tabId) {
 async function stopListening() {
   state.listening = false;
   clearTimeout(state.settleTimer);
+  clearTimeout(state.captionWatchdog);
   state.inflight?.abort();
   state.inflight = null;
 
@@ -319,7 +310,7 @@ async function ensureOffscreen() {
   await chrome.offscreen.createDocument({
     url: OFFSCREEN_PATH,
     reasons: ['USER_MEDIA'],
-    justification: 'Measure remote participant voice activity from the meeting tab.',
+    justification: 'Transcribe meeting tab audio and preserve its playback.',
   });
 }
 
@@ -409,7 +400,11 @@ async function switchSource(source, detail) {
     if (source === 'captions') {
       await chrome.runtime.sendMessage({ target: 'offscreen', type: 'stop-stt' }).catch(() => {});
     } else {
-      await chrome.runtime.sendMessage({ target: 'offscreen', type: 'start-stt', config: cfg }).catch(() => {});
+      const result = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'start-stt', config: cfg });
+      if (!result?.ok) {
+        state.lastError = result?.error || 'Could not restart meeting transcription.';
+        broadcast({ type: 'status', status: 'error', detail: state.lastError });
+      }
     }
   } catch {
     /* tab gone */

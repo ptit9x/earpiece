@@ -1,7 +1,6 @@
 /* eslint-disable */
 
-// Offscreen document: Handles BOTH tab audio energy measurement AND Web Speech API
-// This fulfills Roadmap B: Offscreen page: Web Speech engine + tab stream playback
+// Offscreen document: transcribe captured meeting audio and preserve tab playback.
 
 let audioCtx = null;
 let stream = null;
@@ -26,6 +25,7 @@ function send(msg) {
 // ------------------------------------------------------------------ TAB AUDIO
 
 async function startCapture(streamId) {
+  sttListener.stop();
   stopCapture();
 
   stream = await navigator.mediaDevices.getUserMedia({
@@ -39,6 +39,7 @@ async function startCapture(streamId) {
   });
 
   audioCtx = new AudioContext();
+  await audioCtx.resume();
   const source = audioCtx.createMediaStreamSource(stream);
 
   analyser = audioCtx.createAnalyser();
@@ -99,6 +100,7 @@ class SpeechListener {
     this.restartDelay = 300;
     this.resultCount = 0;
     this.watchdog = null;
+    this.restartTimer = null;
   }
 
   async start(cfg) {
@@ -109,51 +111,28 @@ class SpeechListener {
       cfg?.sttLang,
     );
     if (!SpeechRecognition) {
-      send({ type: 'stt-error', error: 'This browser has no Web Speech API.' });
-      return;
+      throw new Error('This browser has no Web Speech API. Use Google Chrome 135 or newer.');
     }
     if (this.running) {
       console.log('[Earpiece offscreen] STT already running, skip');
       return;
     }
 
-    // Chrome requires an explicit getUserMedia grant before SpeechRecognition
-    // can access the mic from an offscreen document. The stream itself is not
-    // used — we release it immediately — but the permission persists.
-    try {
-      const micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const track = micStream.getAudioTracks()[0];
-      if (track) {
-        const settings = track.getSettings();
-        console.log(
-          '[Earpiece offscreen] mic track:',
-          track.label,
-          'deviceId:',
-          settings.deviceId?.slice(0, 12),
-          'sampleRate:',
-          settings.sampleRate,
-          'channelCount:',
-          settings.channelCount,
-          'muted:',
-          track.muted,
-          'enabled:',
-          track.enabled,
-        );
-      }
-      micStream.getTracks().forEach(t => t.stop());
-      console.log('[Earpiece offscreen] mic permission granted');
-    } catch (err) {
-      console.error('[Earpiece offscreen] mic permission denied:', err);
-      send({ type: 'stt-error', error: 'Microphone access denied. Grant mic permission to the extension.' });
-      return;
+    const track = stream?.getAudioTracks()[0];
+    if (!track || track.readyState !== 'live') {
+      throw new Error('No meeting audio track. Stop and start listening from the meeting tab.');
     }
 
     this.running = true;
     this.resultCount = 0;
     this.lastFinalTs = Date.now();
-    this.spawn(cfg);
-    this.startWatchdog();
-    reportInputDevice();
+    try {
+      await this.spawn(cfg);
+      if (this.running) this.startWatchdog();
+    } catch (error) {
+      this.stop();
+      throw error;
+    }
   }
 
   startWatchdog() {
@@ -167,7 +146,7 @@ class SpeechListener {
           type: 'stt-warning',
           warning:
             `No speech recognised in ${Math.round(quietMs / 1000)}s. ` +
-            'The recogniser is getting silence — check the input device.',
+            'Check that the meeting tab is playing audio and the recognition language matches the call.',
         });
       } else if (this.resultCount > 0) {
         send({ type: 'stt-warning', warning: '' });
@@ -179,6 +158,19 @@ class SpeechListener {
     console.log('[Earpiece offscreen] spawning SpeechRecognition, lang=', cfg?.sttLang || 'en-US');
     const rec = new SpeechRecognition();
     this.rec = rec;
+    let started = false;
+    let readyTimer;
+    let resolveReady;
+    let rejectReady;
+    const ready = new Promise((resolve, reject) => {
+      resolveReady = resolve;
+      rejectReady = reject;
+    });
+    rec.onstart = () => {
+      started = true;
+      clearTimeout(readyTimer);
+      resolveReady();
+    };
     rec.lang = cfg?.sttLang || 'en-US';
     rec.continuous = true;
     rec.interimResults = true;
@@ -209,10 +201,15 @@ class SpeechListener {
 
     rec.onerror = event => {
       console.warn('[Earpiece offscreen] STT error:', event.error);
+      if (!started) {
+        clearTimeout(readyTimer);
+        rejectReady(new Error(`Meeting speech recognition: ${event.error}`));
+        return;
+      }
       if (event.error === 'no-speech' || event.error === 'aborted') return;
       if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
-        this.running = false;
-        send({ type: 'stt-error', error: 'Microphone access denied.' });
+        this.stop();
+        send({ type: 'stt-error', error: 'Meeting speech recognition was denied by the browser.' });
         return;
       }
       send({ type: 'stt-error', error: `Speech recognition: ${event.error}` });
@@ -220,25 +217,45 @@ class SpeechListener {
 
     rec.onend = () => {
       console.log('[Earpiece offscreen] STT ended, running=', this.running, 'will restart in', this.restartDelay, 'ms');
-      if (!this.running) return;
-      setTimeout(() => {
-        if (this.running) this.spawn(cfg);
+      if (!started) {
+        clearTimeout(readyTimer);
+        rejectReady(new Error('Meeting speech recognition ended before it started.'));
+        return;
+      }
+      if (!this.running || this.rec !== rec) return;
+      this.restartTimer = setTimeout(() => {
+        if (!this.running) return;
+        this.spawn(cfg).catch(error => {
+          this.stop();
+          send({ type: 'stt-error', error: error.message });
+        });
       }, this.restartDelay);
     };
 
     try {
-      rec.start();
+      // Chrome 135+ accepts a live audio track. Omitting it listens to the
+      // user's microphone instead of the remote meeting participants.
+      const track = stream?.getAudioTracks()[0];
+      if (!track || track.readyState !== 'live') throw new Error('Meeting audio capture ended. Start listening again.');
+      readyTimer = setTimeout(() => {
+        rejectReady(new Error('Meeting speech recognition did not start. Check your network connection.'));
+      }, 10000);
+      rec.start(track);
       console.log('[Earpiece offscreen] SpeechRecognition.start() succeeded');
       this.restartDelay = 300;
     } catch (e) {
       console.error('[Earpiece offscreen] SpeechRecognition.start() FAILED:', e);
-      this.restartDelay = Math.min(this.restartDelay * 2, 5000);
+      clearTimeout(readyTimer);
+      rejectReady(e);
     }
+    return ready;
   }
 
   stop() {
     this.running = false;
     clearInterval(this.watchdog);
+    clearTimeout(this.restartTimer);
+    this.restartTimer = null;
     this.watchdog = null;
     try {
       this.rec?.stop();
@@ -248,22 +265,6 @@ class SpeechListener {
 }
 
 const sttListener = new SpeechListener();
-
-async function reportInputDevice() {
-  try {
-    const devices = await navigator.mediaDevices.enumerateDevices();
-    const inputs = devices.filter(d => d.kind === 'audioinput');
-    const preferred = inputs.find(d => d.deviceId === 'default') || inputs[0];
-    send({
-      type: 'device',
-      label: preferred
-        ? preferred.label || `unnamed input (${inputs.length} available)`
-        : 'no audio input device found',
-    });
-  } catch (err) {
-    send({ type: 'device', label: `could not list devices: ${err.message}` });
-  }
-}
 
 // ------------------------------------------------------------------ WIRING
 
@@ -277,13 +278,17 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return true;
   }
   if (msg.type === 'stop-capture') {
+    sttListener.stop();
     stopCapture();
     sendResponse({ ok: true });
   }
 
   if (msg.type === 'start-stt') {
-    sttListener.start(msg.config);
-    sendResponse({ ok: true });
+    sttListener
+      .start(msg.config)
+      .then(() => sendResponse({ ok: true }))
+      .catch(err => sendResponse({ ok: false, error: String(err?.message || err) }));
+    return true;
   }
   if (msg.type === 'stop-stt') {
     sttListener.stop();

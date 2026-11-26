@@ -1,86 +1,125 @@
 # AGENTS.md — Earpiece AI Development Guide
 
-Instructions and conventions for AI coding agents (and humans) working on this repo.
+Instructions for coding agents and contributors. Keep this file aligned with the checked-in implementation; distinguish desired conventions from existing technical debt.
 
-## Project
+## Project and tooling
 
-Earpiece AI is a Chrome MV3 extension: live meeting transcription + AI answer suggestions for video call interviews. Forked from [Jonghakseo/chrome-extension-boilerplate-react-vite](https://github.com/Jonghakseo/chrome-extension-boilerplate-react-vite) (React 18 + Vite + Turborepo + Tailwind).
+Earpiece AI is a Chromium MV3 extension for meeting transcription, contextual reply suggestions, and Vietnamese translation. Forked from `Jonghakseo/chrome-extension-boilerplate-react-vite`.
 
-- **Repo:** `github.com/ptit9x/earpiece`
-- **Language rule:** all developer-facing docs/comments/commits in **English**. UI strings bilingual **vi/en** via `packages/i18n/locales/`.
+- Repository: `github.com/ptit9x/earpiece`.
+- Stack: React 19, TypeScript, Vite 6, Turborepo 2, Tailwind CSS 3, TanStack Query 5.
+- Browser: Chrome >=135 for recognition from a captured audio track. Runtime: Node >=22.15.1; package manager: pnpm 10.11.0 (see root `package.json`).
+- Workspace packages: `chrome-extension`, `pages/*`, `packages/*`, `tests/*`.
+- Developer-facing docs, comments, and commits must be in English.
+- UI localization convention: use typed keys in BOTH `packages/i18n/locales/en/messages.json` and `packages/i18n/locales/vi/messages.json`. Existing side-panel/options strings are partly hardcoded English; bilingual generated suggestions are separate from UI localization.
 
-## Architecture
+## Actual architecture
 
-```
+```text
 chrome-extension/
-  manifest.ts              # MV3 manifest source of truth → dist/manifest.json
-  src/background/          # service worker: capture orchestration + message relay
+  manifest.ts                    # Manifest source; reads chrome-extension/package.json
+  src/background/index.ts        # Capture lifecycle, runtime messages, transcript and LLM pipeline
+  public/offscreen/offscreen.html
+  public/offscreen/offscreen.js   # Plain JS copied to dist; tab audio playback and track-based Web Speech
+  public/content.css
 pages/
-  content-ui/              # React panel injected into meeting pages (shadow DOM)
-    src/matches/all/       # mount via initAppWithShadow({ id: 'IC-extension-all', ... })
-  offscreen/               # PLANNED: offscreen doc running Web Speech API
-  options/                 # settings page (API key, model, langs, context)
-  side-panel/              # MAIN UI — opens on toolbar click (openPanelOnActionClick)
-  popup/                   # legacy, unused (no default_popup in manifest)
+  side-panel/src/                 # Main UI; toolbar opens panel; can also open as a tab
+    features/session/useSession.ts # Panel runtime messaging and session state
+    features/transcript/          # Transcript and per-turn actions
+    features/suggestion/          # Reply options
+  options/src/                   # Provider/model and recognition settings
+  content/src/matches/all/       # Google Meet caption DOM observer
+  content-ui/src/matches/all/    # Injected shadow-DOM boilerplate UI, not the reply panel
+  content-runtime/, new-tab/, devtools/, devtools-panel/ # Remaining boilerplate
 packages/
-  shared/lib/              # message contract (IcMessage), AI client, prompt builder
-  storage/lib/impl/        # createStorage pattern: settings-storage, transcript storage
-  i18n/locales/{en,vi}/    # typed message catalogs (keep BOTH in sync)
+  shared/lib/llm/                 # Config, caption parsing, conversation buffer, detection,
+                                 # endpointing, ASR repair, prompts, clients and translation
+  shared/lib/hooks/               # Config types and TanStack Query hooks
+  shared/lib/query/               # Shared query client and keys
+  storage/lib/impl/               # Currently example theme storage; NOT the main settings store
+  ui/                            # Shared components and design tokens
+  i18n/locales/{en,vi}/           # Typed localization catalogs
+ tests/e2e/                      # WebdriverIO browser tests, largely boilerplate
 ```
 
-**Runtime data flow**
+There is no `pages/offscreen`, `pages/popup`, or `packages/shared/lib/messages.ts` in the current tree. Do not implement against the old planned `IcMessage` / `IC_*` contract.
 
-```
-side panel (MAIN UI, opens on action click)  ←→  content-ui panel (in-page, planned)
-  └─ IC_START_CAPTURE ─▶ service worker ── chrome.tabCapture.getMediaStreamId
-                              └─ IC_CAPTURE_READY{streamId} ─▶ offscreen doc
-                                      └─ Web Speech API (continuous, auto-restart)
-                              ◀─ IC_TRANSCRIPT / IC_STATUS ──┘
-  ◀─ relay ─────────────────┘
-  └─ IC_ASK{question} ─▶ AI client (OpenAI-compatible) ─▶ IC_SUGGESTION ▶ panel card
-```
+## Runtime flow and contracts
 
-Message types live in `packages/shared/lib/messages.ts` as a discriminated union `IcMessage`. Do not add ad-hoc message shapes — extend the union.
+1. Toolbar click opens the side panel via `chrome.sidePanel.setPanelBehavior`.
+2. The panel sends `start` with the active tab ID. The background requests a capture stream ID before storage/offscreen awaits, validates the meeting tab, creates the offscreen document, and starts tab capture and Web Speech before captions. Capture or recognition startup failures are returned to the panel.
+3. `pages/content` observes Google Meet captions and sends `caption` / `caption-status`. Zoom and Teams are manifest targets, but their caption adapters are not implemented.
+4. The offscreen document captures tab audio for remote voice activity and playback. Web Speech receives the live captured tab audio track through `recognition.start(track)`; it never requests microphone input. Speech recognition restarts on `end`.
+5. Captions take precedence and stop Web Speech. A 25-second caption watchdog falls back to speech. Caption names identify speakers; tab speech transcripts are labeled `remote`.
+6. Background processing: noise gate → vocabulary repair → conversation buffer → settle/endpoint detection → target detection → provider call → suggestion broadcast. Per-turn Vietnamese translation is cached in memory and invalidated when text changes.
+7. Providers dispatch through `packages/shared/lib/llm/llm.ts`: Anthropic, OpenAI-compatible endpoints, and Zhipu (`api.z.ai`).
 
-## Hard rules (learned the hard way)
+Runtime messages currently use string `type` values, with optional `target: 'offscreen'` or `panel: true` routing. Request responses generally use `{ ok, ...result }` or `{ ok: false, error }`.
 
-1. **`pnpm build` is the only reliable type check.** It runs `tsc -b` + vite for all 20 tasks. Do not trust `tsc --noEmit` alone.
-2. **Manifest version comes from `chrome-extension/package.json`**, not the root one. Keep both in sync when bumping versions.
-3. **i18n keys are typed.** Every key you use must exist in BOTH `locales/en/messages.json` and `locales/vi/messages.json`, or `@extension/ui` / `@extension/i18n` builds fail. Deleting keys (e.g. `displayError*`) breaks consumers — grep before removing.
-4. **tabCapture gesture timing:** `getMediaStreamId` must run in the same user-gesture round-trip as the panel click. Never `await` storage reads before it — send settings *inside* the click message.
-5. **SpeechRecognition needs a DOM** → it lives in the offscreen document, never the service worker. It dies every ~60s: wrap with auto-restart on `end`.
-6. **Firefox is not a target.** tabCapture/offscreen are Chromium-only. Don't add Firefox workarounds.
-7. **Content scripts match meeting sites only** (`meet.google.com`, `zoom.us`, `teams.microsoft.com`). Never widen matches to `<all_urls>`.
-8. Commit messages: conventional commits (`feat:`, `fix:`, `chore:` …) in English. A lint-staged hook (prettier + eslint --fix) runs on commit — let it.
+- Panel/config requests include `get-state`, `set-config`, `start`, `stop`, `panel-ready`, `force-suggest`, `translate-turn`, `list-scenarios`, `test-connection`, and `clear-context`.
+- Offscreen commands include `start-capture`, `stop-capture`, `start-stt`, and `stop-stt`.
+- Background events include `status`, `turn`, `interim`, `suggestion`, `source`, `warning`, and `dismiss`; check the sender and receiver for full payloads.
+- Update all senders and receivers together when changing a message. A typed shared contract remains future work; do not assume one already exists.
 
-## Commands
+## Settings and UI state
+
+- `packages/shared/lib/llm/config.ts` defines `DEFAULTS`, `getConfig`, and `setConfig`. Settings are individual keys in `chrome.storage.local`, including the runtime-supplied API key.
+- `packages/shared/lib/hooks/use-config.ts` defines `EarpieceConfig`; keep types, defaults, settings controls, and background config mirrors aligned.
+- Prefer existing hooks in `use-config-queries.ts` for config, models, scenarios, and connection testing. Maintain query invalidation/cache updates when adding mutations.
+- Conversation turns, capture state, and translation cache live in service-worker memory; do not describe transcript history as persisted.
+- Several pipeline files use `@ts-nocheck` and disabled ESLint. A passing build does not prove those files are type-safe. Avoid expanding these suppressions.
+
+## Hard rules and known limitations
+
+1. Run `pnpm build` as the full integration check, and before every commit. It cleans `dist`, runs workspace preparation (including TypeScript builds), and bundles the extension. Standalone `tsc --noEmit` is insufficient.
+2. Manifest version comes from `chrome-extension/package.json`; keep the root version in sync when bumping. Review `pnpm update-version` before using it for workspace-wide changes.
+3. Keep i18n catalogs synchronized. Search consumers before removing a key, including shared error-display keys.
+4. Preserve user-gesture requirements around `tabCapture.getMediaStreamId`. Request the stream ID before storage reads, tab lookups, or offscreen creation. Capture failure must reach the panel; never silently substitute microphone input.
+5. SpeechRecognition requires a DOM and stays in the offscreen document. Preserve restart behavior, live tab-track input, audio playback, and resource cleanup.
+6. Chromium is the product target. Firefox scripts and manifest metadata remain from the template; do not add compatibility work without a request.
+7. Content scripts and web-accessible resources must stay limited to the existing meeting origins: Google Meet, Zoom, and Teams. Never widen to `<all_urls>`.
+8. Current host permissions cover Anthropic, OpenRouter, and Z.ai. Custom OpenAI-compatible URLs need permission review; URL normalization helpers do not themselves grant host access.
+9. Never commit keys, tokens, real meeting transcripts, or credential-bearing logs. API keys are supplied at runtime through Options.
+10. Keyboard commands are `Alt+L` (toggle listening) and `Alt+D` (dismiss suggestion), as defined in the manifest.
+
+## Commands and verification
 
 ```bash
-pnpm install
-pnpm build          # full build → dist/ (REQUIRED check before every commit)
-pnpm dev            # watch rebuild; reload extension in chrome://extensions
-pnpm zip            # dist/ → dist-zip/extension-<ts>.zip
-pnpm type-check     # turbo tsc across packages
-pnpm -F @extension/shared test    # per-package vitest (where wired)
+pnpm install                         # Also copies env files and runs package postinstall scripts
+pnpm build                           # Required full build → dist/
+pnpm dev                             # Watch build; reload unpacked extension after changes
+pnpm type-check                      # Supplemental workspace check
+pnpm lint                            # Workspace ESLint
+pnpm exec prettier --check AGENTS.md  # Check this guide
+pnpm zip                             # Runs build, then writes dist-zip/ archive
+pnpm e2e                             # Builds/zips, then runs WebdriverIO
+pnpm module-manager                  # Interactive boilerplate module management
 ```
 
-## Testing strategy
-
-- Pure logic (prompt builder, message reducers, restart state machine) → **vitest** inside the owning package.
-- Chrome API glue (capture, offscreen, panel) → manual E2E checklist; Chrome APIs are not unit-testable without heavy mocks (not worth it).
-
-## Roadmap (plan: Task A→G)
-
-- **A** Message contract (`IcMessage`) + settings storage — TDD
-- **B** Offscreen page: Web Speech engine + tab stream playback — TDD restart machine
-- **C** Background capture orchestration (gesture-safe)
-- **D** React panel (transcript list, suggest button, drag, Alt+I)
-- **E** AI suggestion engine (prompt builder + client, TDD)
-- **F** Options + popup pages
-- **G** Prune unused modules (`pnpm module-manager`: disable new-tab, devtools, content-runtime), README polish, zip
+- `@extension/shared` has no wired Vitest suite. `pnpm -F chrome-extension test` uses Node’s built-in test runner for offscreen track routing, restart/stop, and startup failure regressions with mocked browser boundaries; it does not replace manual Chrome verification.
+- For new pure logic tests, wire a runner in the owning package first. Prioritize caption deltas, buffer merging, target detection, endpointing, and provider response parsing.
+- Existing E2E tests include legacy popup/template assumptions. Inspect the specs and configuration before treating them as product coverage.
+- For capture/UI changes, manually load `dist/` in `chrome://extensions`, open an allowed meeting tab, and verify start/stop, permissions, audio playback, captions and fallback, suggestion/dismiss, translation, and settings persistence. Check both service-worker and offscreen consoles.
+- Documentation-only changes need formatting and reference checks; do not claim runtime validation unless actually performed.
 
 ## Repo etiquette
 
-- Work on `main` for now (solo project); branch per feature if it touches >3 packages.
-- Never commit secrets. The API key is user-provided at runtime via the Options page, stored in `chrome.storage.local`.
-- After renaming anything, run the remnant grep (see `project-rebranding` conventions): all 5 casing variants.
+- Work on `main` for small changes; use a `codex/` feature branch if touching more than three packages.
+- Inspect `git status` before editing and preserve unrelated user changes.
+- Use English conventional commit messages (`feat:`, `fix:`, `chore:`, `docs:`). The pre-commit hook runs lint-staged with Prettier and ESLint for staged JS/TS/JSON; Markdown needs a separate formatting check.
+- Edit sources rather than generated `dist/`, package output, or ZIP archives.
+- After renaming, search for old spellings in lowercase, uppercase, PascalCase, camelCase, and kebab-case where applicable.
+- Postman CLI is installed and may be used for API engineering; avoid exposing runtime API keys in saved collections or command output.
+
+## Repository skills
+
+Project skills live in `.agents/skills/` and are available from the next turn. Read the relevant `SKILL.md` before use; install does not mean every workflow should run on every task.
+
+| Skill | When to use | Source |
+| --- | --- | --- |
+| `react-doctor` | After React implementation changes or for a React review | Copied from the existing local skill |
+| `playwright` | Browser UI inspection, screenshots, and interactive flow debugging | `openai/skills`, curated |
+| `security-best-practices` | Explicit JavaScript/TypeScript or React security review requests | `openai/skills`, curated |
+| `gh-fix-ci` | Requested diagnosis or repair of GitHub Actions PR checks | `openai/skills`, curated |
+
+For the repo-local Playwright installation, use `PWCLI="$PWD/.agents/skills/playwright/scripts/playwright_cli.sh"` from the repository root instead of the skill's user-global path example. Playwright automation supplements the existing WebdriverIO suite; installing the skill does not add extension E2E coverage. Security references provide general web/React guidance, not a complete MV3 audit. GitHub workflows require an authenticated `gh` CLI when invoked.

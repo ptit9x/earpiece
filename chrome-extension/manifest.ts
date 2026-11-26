@@ -16,6 +16,7 @@ const packageJson = JSON.parse(readFileSync('./package.json', 'utf8'));
  */
 const manifest = {
   manifest_version: 3,
+  minimum_chrome_version: '135',
   default_locale: 'en',
   name: '__MSG_extensionName__',
   browser_specific_settings: {

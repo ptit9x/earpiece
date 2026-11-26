@@ -44,7 +44,8 @@ export const useSession = () => {
       switch (msg.type) {
         case 'status':
           if (msg.status === 'error' && msg.detail) patch({ error: msg.detail as string });
-          else if (msg.status === 'listening') patch({ status: 'Listening.', error: '' });
+          else if (msg.status === 'listening') patch({ listening: true, status: 'Listening.', error: '' });
+          else if (msg.status === 'idle') patch({ listening: false, status: '', warning: '' });
           break;
         case 'thinking':
           patch({ thinking: true, suggestion: null });
@@ -120,22 +121,26 @@ export const useSession = () => {
   }, []);
 
   const toggleListening = async () => {
-    if (state.listening) {
-      await chrome.runtime.sendMessage({ type: 'stop' });
-      patch({ listening: false, status: '' });
-    } else {
-      const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
-      const tab = tabs[0];
-      if (!tab) {
-        patch({ error: 'No tab open.' });
-        return;
+    try {
+      if (state.listening) {
+        await chrome.runtime.sendMessage({ type: 'stop' });
+        patch({ listening: false, status: '' });
+      } else {
+        const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+        const tab = tabs[0];
+        if (!tab) {
+          patch({ error: 'No tab open.' });
+          return;
+        }
+        const res = await chrome.runtime.sendMessage({ type: 'start', tabId: tab.id });
+        if (!res?.ok) {
+          patch({ error: res?.error || 'Could not start.' });
+          return;
+        }
+        patch({ listening: true, status: 'Listening.', error: '' });
       }
-      const res = await chrome.runtime.sendMessage({ type: 'start', tabId: tab.id });
-      if (!res?.ok) {
-        patch({ error: res?.error || 'Could not start.' });
-        return;
-      }
-      patch({ listening: true, status: 'Listening.', error: '' });
+    } catch (error) {
+      patch({ error: error instanceof Error ? error.message : String(error) });
     }
   };
 
