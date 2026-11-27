@@ -6,6 +6,7 @@
 
 import { queryKeys } from '../query/client.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useRef } from 'react';
 import type { EarpieceConfig, ModelInfo, TestResult } from './use-config.js';
 
 /** Raw fetchers — plain functions, easy to test. */
@@ -17,11 +18,12 @@ export const fetchConfig = async (): Promise<EarpieceConfig> => {
 
 export const saveConfig = async (patch: Partial<EarpieceConfig>): Promise<EarpieceConfig> => {
   const res = await chrome.runtime.sendMessage({ type: 'set-config', patch });
-  return res?.config as EarpieceConfig;
+  if (!res?.ok || !res.config) throw new Error(res?.error || 'Could not save config.');
+  return res.config as EarpieceConfig;
 };
 
-export const testConnection = async (): Promise<TestResult> => {
-  const res = await chrome.runtime.sendMessage({ type: 'test-connection' });
+export const testConnection = async (config?: EarpieceConfig): Promise<TestResult> => {
+  const res = await chrome.runtime.sendMessage({ type: 'test-connection', config });
   return (res ?? { ok: false, error: 'No response' }) as TestResult;
 };
 
@@ -37,7 +39,7 @@ export const fetchModels = async (baseUrl: string, apiKey: string): Promise<Mode
   return raw
     .map(m => {
       const pricing = (m.pricing ?? {}) as { prompt?: string };
-      const promptPrice = Number(pricing.prompt ?? 0) || undefined;
+      const promptPrice = pricing.prompt === undefined ? undefined : Number(pricing.prompt);
       const id = String(m.id || '');
       return {
         id,
@@ -60,6 +62,14 @@ export const useConfigQuery = () => {
     staleTime: 60 * 1000,
   });
 
+  useEffect(() => {
+    const listener = (message: { panel?: boolean; type?: string; config?: EarpieceConfig }) => {
+      if (message.panel && message.type === 'config-changed' && message.config)
+        qc.setQueryData(queryKeys.config, message.config);
+    };
+    chrome.runtime.onMessage.addListener(listener);
+    return () => chrome.runtime.onMessage.removeListener(listener);
+  }, [qc]);
   const saveMutation = useMutation({
     mutationFn: (patch: Partial<EarpieceConfig>) => saveConfig(patch),
     onSuccess: saved => qc.setQueryData(queryKeys.config, saved),
@@ -68,14 +78,23 @@ export const useConfigQuery = () => {
   return { ...query, saveMutation };
 };
 
-export const useModelsQuery = (baseUrl: string, apiKey: string, enabled = true) =>
-  useQuery({
+export const useModelsQuery = (baseUrl: string, apiKey: string, enabled = true) => {
+  const client = useQueryClient();
+  const previous = useRef(apiKey);
+  useEffect(() => {
+    if (previous.current !== apiKey) {
+      previous.current = apiKey;
+      void client.resetQueries({ queryKey: queryKeys.models(baseUrl) });
+    }
+  }, [apiKey, baseUrl, client]);
+  return useQuery({
     queryKey: queryKeys.models(baseUrl),
     queryFn: () => fetchModels(baseUrl, apiKey),
     enabled: enabled && Boolean(baseUrl),
     staleTime: 6 * 60 * 60 * 1000, // mirror the backend 6h catalog cache
     gcTime: 24 * 60 * 60 * 1000,
   });
+};
 
 export const useTestConnectionMutation = () => useMutation({ mutationFn: testConnection });
 

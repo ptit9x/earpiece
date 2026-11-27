@@ -1,6 +1,4 @@
 import { t } from '@extension/i18n';
-import { useStorage } from '@extension/shared';
-import { exampleThemeStorage } from '@extension/storage';
 import type { Turn, Translation } from '../types';
 
 type Props = {
@@ -8,16 +6,16 @@ type Props = {
   translations: Record<string, Translation>;
   autoTranslate: boolean;
   onAutoTranslateChange: (v: boolean) => void;
-  onSuggest: (id: string) => void;
-  onTranslate: (id: string) => void;
+  onSuggest: (id: number) => void;
+  onTranslate: (id: number) => void;
   onCopy: (text: string) => void;
 };
 
 type TurnProps = {
   turn: Turn;
   trans?: Translation;
-  onSuggest: (id: string) => void;
-  onTranslate: (id: string) => void;
+  onSuggest: (id: number) => void;
+  onTranslate: (id: number) => void;
   onCopy: (text: string) => void;
 };
 
@@ -29,48 +27,65 @@ const TurnBubble = ({ turn, trans, onSuggest, onTranslate, onCopy }: TurnProps) 
     'flex h-6 w-6 items-center justify-center rounded-md border border-ep-border bg-ep-surface-2 text-[10px] text-ep-muted hover:border-ep-border-strong hover:text-ep-text';
 
   return (
-    <div className={`group flex max-w-[88%] flex-col ${isMe ? 'items-end self-end' : 'items-start self-start'}`}>
-      <div className="flex items-start gap-1.5">
+    <div
+      className={`group flex min-w-0 max-w-[92%] flex-col ${isMe ? 'items-end self-end' : 'items-start self-start'}`}>
+      <div className="flex min-w-0 items-start gap-1.5">
         {!isMe && (
-          <div className="mt-1 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+          <div className="mt-1 flex gap-1 opacity-100 transition-opacity">
             <button
               type="button"
               className={iconBtn}
-              title={t('panelTranscriptHint')}
+              title={t('panelTranslate')}
+              disabled={trans?.pending}
+              aria-label={t('panelTranslate')}
               onClick={() => onTranslate(turn.id)}>
               🌐
             </button>
-            <button type="button" className={iconBtn} title={t('panelAskAi')} onClick={() => onSuggest(turn.id)}>
-              ✨
+            <button
+              type="button"
+              className={iconBtn}
+              aria-label={t('panelCopy')}
+              title={t('panelCopy')}
+              onClick={() => onCopy(text)}>
+              📋
             </button>
           </div>
         )}
         <button
+          id="ep-btn-auto-translate"
           type="button"
           onClick={() => onSuggest(turn.id)}
           title={t('panelAskAi')}
+          aria-label={`${t('panelAskAi')}: ${text}`}
           className={
             isMe
-              ? 'animate-fade-in shadow-ep rounded-xl rounded-br-sm bg-gradient-to-br from-[var(--ep-accent)] to-[var(--ep-accent-2)] px-3.5 py-2 text-left text-[14px] leading-relaxed text-white'
-              : 'animate-fade-in border-ep-border bg-ep-surface-2 text-ep-text hover:border-ep-border-strong rounded-xl rounded-bl-sm border px-3.5 py-2 text-left text-[14px] leading-relaxed'
+              ? 'animate-fade-in shadow-ep min-w-0 rounded-xl rounded-br-sm bg-gradient-to-br from-[var(--ep-accent)] to-[var(--ep-accent-2)] px-3.5 py-2 text-left text-[14px] leading-relaxed text-white'
+              : 'animate-fade-in border-ep-border bg-ep-surface-2 text-ep-text hover:border-ep-border-strong min-w-0 rounded-xl rounded-bl-sm border px-3.5 py-2 text-left text-[14px] leading-relaxed'
           }>
           {!isMe && (
             <div className="text-ep-faint mb-0.5 text-[10px] font-bold uppercase tracking-[0.14em]">
               {turn.speaker === 'remote' ? t('panelSpeakerThem').toUpperCase() : turn.speaker.toUpperCase()}
             </div>
           )}
-          <span>{text}</span>
+          <span className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{text}</span>
         </button>
         {isMe && (
-          <div className="mt-1 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+          <div className="mt-1 flex gap-1 opacity-100 transition-opacity">
             <button
               type="button"
               className={iconBtn}
-              title={t('panelTranscriptHint')}
+              title={t('panelTranslate')}
+              disabled={trans?.pending}
+              aria-label={t('panelTranslate')}
               onClick={() => onTranslate(turn.id)}>
               🌐
             </button>
-            <button type="button" className={iconBtn} title={t('panelCopy')} onClick={() => onCopy(text)}>
+            <button
+              type="button"
+              className={iconBtn}
+              aria-label={t('panelCopy')}
+              title={t('panelCopy')}
+              onClick={() => onCopy(text)}>
               📋
             </button>
           </div>
@@ -83,7 +98,14 @@ const TurnBubble = ({ turn, trans, onSuggest, onTranslate, onCopy }: TurnProps) 
         </div>
       )}
       {trans?.pending && <div className="text-ep-faint mt-1 text-[10px]">{t('panelTranslating')}</div>}
-      {trans?.error && <div className="mt-1 text-[10px] text-[var(--ep-danger)]">{trans.error}</div>}
+      {trans?.error && (
+        <div className="mt-1 text-[10px] text-[var(--ep-danger)]">
+          {trans.error}{' '}
+          <button type="button" onClick={() => onTranslate(turn.id)} className="underline">
+            {t('historyRetry')}
+          </button>
+        </div>
+      )}
     </div>
   );
 };
@@ -97,17 +119,20 @@ const Transcript = ({
   onTranslate,
   onCopy,
 }: Props) => {
-  const { isLight } = useStorage(exampleThemeStorage);
   const container = (
-    <div className="flex flex-1 flex-col overflow-hidden px-4 pb-4">
-      <div className="mb-2 flex items-center justify-between">
+    <div id="ep-transcript" className="flex flex-col px-4 pb-4">
+      <div className="bg-ep-bg sticky top-0 z-10 mb-2 flex items-center justify-between gap-2 py-2">
         <h2 className="text-ep-faint text-[10px] font-bold uppercase tracking-[0.14em]">
           {t('panelTranscript')}{' '}
-          <span className="font-normal normal-case tracking-normal opacity-80">{t('panelTranscriptHint')}</span>
+          <span className="hidden font-normal normal-case tracking-normal opacity-80 sm:inline">
+            {t('panelTranscriptHint')}
+          </span>
         </h2>
         <button
+          id="ep-btn-auto-translate"
           type="button"
           onClick={() => onAutoTranslateChange(!autoTranslate)}
+          aria-pressed={autoTranslate}
           title={t('panelAutoTranslate')}
           className={`text-[10px] font-bold uppercase tracking-[0.12em] transition-colors ${
             autoTranslate
@@ -117,7 +142,7 @@ const Transcript = ({
           🌐 {t('panelAutoTranslate')}
         </button>
       </div>
-      <div className="flex flex-1 flex-col gap-2.5 overflow-y-auto pr-1 [scroll-behavior:smooth]">
+      <div className="flex flex-col gap-2.5 pr-1">
         {turns.map(turn => (
           <TurnBubble
             key={turn.id}
@@ -131,8 +156,6 @@ const Transcript = ({
       </div>
     </div>
   );
-  // keep isLight referenced for re-render on theme change
-  void isLight;
   return container;
 };
 

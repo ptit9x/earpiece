@@ -73,6 +73,9 @@
   "panelAnswerThat": {
     "message": "Trả lời luôn"
   },
+  "panelAutoSuggest": {
+    "message": "Gợi ý AI"
+  },
   "panelCopyOpt": {
     "message": "Chép phương án"
   },
@@ -117,5 +120,221 @@
   },
   "panelAutoTranslate": {
     "message": "Tự động dịch"
+  },
+  "historyTitle": {
+    "message": "Thư viện cuộc họp"
+  },
+  "historyOpen": {
+    "message": "Lịch sử"
+  },
+  "historyTurns": {
+    "message": "lượt thoại"
+  },
+  "historyRecording": {
+    "message": "Đang ghi nhận"
+  },
+  "historyExportMd": {
+    "message": "Xuất Markdown"
+  },
+  "historyExportCsv": {
+    "message": "Xuất CSV"
+  },
+  "historyDelete": {
+    "message": "Xóa"
+  },
+  "historyDeleteConfirm": {
+    "message": "Xóa vĩnh viễn bản chép lời và cuộc chat AI này?"
+  },
+  "historyCancel": {
+    "message": "Hủy"
+  },
+  "historyTranscript": {
+    "message": "Bản chép lời"
+  },
+  "historyNoTranscript": {
+    "message": "Chưa lưu được lời thoại."
+  },
+  "historyChat": {
+    "message": "Hỏi AI về cuộc họp"
+  },
+  "historyAiNotice": {
+    "message": "Câu hỏi sẽ gửi bản chép lời và lịch sử chat gần đây đến nhà cung cấp AI đã cấu hình."
+  },
+  "historyChatEmpty": {
+    "message": "Tạo biên bản hoặc hỏi về quyết định, công việc và bước tiếp theo."
+  },
+  "historyYou": {
+    "message": "Bạn"
+  },
+  "historyThinking": {
+    "message": "AI đang chuẩn bị câu trả lời…"
+  },
+  "historySummarize": {
+    "message": "Tạo biên bản cuộc họp"
+  },
+  "historySummaryPrompt": {
+    "message": "Viết biên bản cuộc họp gồm: tổng quan, ý chính, quyết định, công việc cần làm với người phụ trách và hạn chót nếu có, cùng các câu hỏi còn mở. Dẫn mốc thời gian. Ghi rõ khi chưa có người phụ trách hoặc hạn chót."
+  },
+  "historyQuestion": {
+    "message": "Câu hỏi của bạn"
+  },
+  "historySend": {
+    "message": "Gửi"
+  },
+  "historyLocalNotice": {
+    "message": "Bản chép lời và chat AI được lưu trong hồ sơ trình duyệt này, không lưu file âm thanh. Xuất file để sao lưu; gỡ tiện ích sẽ mất lịch sử trên máy."
+  },
+  "historyLoading": {
+    "message": "Đang tải cuộc họp…"
+  },
+  "historyEmpty": {
+    "message": "Bắt đầu nghe trong cuộc họp để lưu bản chép lời đầu tiên. Không thể khôi phục cuộc gọi trước đây chưa lưu."
+  },
+  "historySearch": {
+    "message": "Tìm cuộc họp và lời thoại"
+  },
+  "historyNoResults": {
+    "message": "Không có kết quả."
+  },
+  "historyRetry": {
+    "message": "Thử lại"
+  },
+  "historyRequestError": {
+    "message": "Không thể hoàn tất yêu cầu."
+  },
+  "requestFailed": {
+    "message": "Yêu cầu thất bại. Vui lòng thử lại."
+  },
+  "copyFailed": {
+    "message": "Không thể sao chép. Vui lòng thử lại."
+  },
+  "panelNotForMe": {
+    "message": "Không phải câu hỏi dành cho bạn. Vẫn đang nghe…"
+  },
+  "panelStarting": {
+    "message": "Đang bắt đầu…"
+  },
+  "panelStopping": {
+    "message": "Đang dừng…"
+  },
+  "panelNoTab": {
+    "message": "Hãy mở tab cuộc họp trước."
+  },
+  "panelSourceCaptions": {
+    "message": "Nguồn: phụ đề cuộc họp"
+  },
+  "panelSourceSpeech": {
+    "message": "Nguồn: nhận dạng giọng nói từ tab"
+  },
+  "settingsSearchModels": {
+    "message": "Tìm model"
+  },
+  "settingsUnsaved": {
+    "message": "Có thay đổi chưa lưu"
+  },
+  "settingsInvalid": {
+    "message": "Kiểm tra trường này"
+  },
+  "settingsDiscard": {
+    "message": "Bỏ các thay đổi chưa lưu?"
+  },
+  "historyBackToList": {
+    "message": "Về danh sách cuộc họp"
+  },
+  "historyOutsideFilter": {
+    "message": "Cuộc họp đang mở không thuộc kết quả tìm kiếm hiện tại."
+  },
+  "settingsTitle": {
+    "message": "Earpiece AI — Cài đặt"
+  },
+  "settingsSubtitle": {
+    "message": "Nhà cung cấp, model và nhận dạng giọng nói"
+  },
+  "settingsSaving": {
+    "message": "Đang lưu…"
+  },
+  "settingsSave": {
+    "message": "Lưu cài đặt"
+  },
+  "settingsTest": {
+    "message": "Kiểm tra kết nối"
+  },
+  "settingsSaved": {
+    "message": "Đã lưu ✓"
+  },
+  "settingsModelReplied": {
+    "message": "model đã phản hồi"
+  },
+  "settingsProvider": {
+    "message": "Nhà cung cấp AI"
+  },
+  "settingsBaseUrl": {
+    "message": "URL gốc"
+  },
+  "settingsApiKey": {
+    "message": "Khóa API"
+  },
+  "settingsKeyHint": {
+    "message": "Chỉ lưu trong chrome.storage.local trên thiết bị này."
+  },
+  "settingsModel": {
+    "message": "Model"
+  },
+  "settingsFetch": {
+    "message": "Tải danh sách"
+  },
+  "settingsLoadingModels": {
+    "message": "Đang tải models…"
+  },
+  "settingsMaxTokens": {
+    "message": "Số token tối đa"
+  },
+  "settingsTimeout": {
+    "message": "Thời gian chờ (ms)"
+  },
+  "settingsRecognition": {
+    "message": "Nhận dạng & Hội thoại"
+  },
+  "settingsName": {
+    "message": "Tên của bạn"
+  },
+  "settingsNameHint": {
+    "message": "Giúp nhận biết khi người khác gọi tên bạn"
+  },
+  "settingsLanguage": {
+    "message": "Ngôn ngữ nhận dạng"
+  },
+  "settingsConfidence": {
+    "message": "Độ tin cậy tối thiểu"
+  },
+  "settingsConfidenceHint": {
+    "message": "0 để tắt lọc nhiễu"
+  },
+  "settingsThreshold": {
+    "message": "Ngưỡng nhận diện câu hỏi"
+  },
+  "settingsThresholdHint": {
+    "message": "Thấp hơn = nhiều gợi ý hơn"
+  },
+  "settingsOneOnOne": {
+    "message": "Cuộc gọi hai người — mọi câu hỏi đều dành cho bạn"
+  },
+  "settingsVietnamese": {
+    "message": "Hiển thị bản dịch tiếng Việt trong gợi ý"
+  },
+  "settingsDebug": {
+    "message": "DEBUG — coi mọi giọng nói là người khác"
+  },
+  "toggleTheme": {
+    "message": "Đổi giao diện"
+  },
+  "panelTranslate": {
+    "message": "Dịch sang tiếng Việt"
+  },
+  "panelMadeBy": {
+    "message": "Được phát triển với ❤️ bởi"
+  },
+  "settingsFree": {
+    "message": "MIỄN PHÍ"
   }
 }

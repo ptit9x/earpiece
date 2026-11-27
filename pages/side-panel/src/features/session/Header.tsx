@@ -19,6 +19,7 @@ const Header = ({ listening, error, onOpenSettings, onOpenFullView }: Props) => 
 
   return (
     <CommonHeader
+      id="ep-header"
       className="border-ep-border border-b px-4 py-3"
       title={
         <div className="flex items-center gap-2">
@@ -29,6 +30,27 @@ const Header = ({ listening, error, onOpenSettings, onOpenFullView }: Props) => 
       actionContent={
         <>
           <button
+            id="ep-btn-history"
+            type="button"
+            onClick={() => chrome.tabs.create({ url: chrome.runtime.getURL('options/index.html#history') })}
+            title={t('historyTitle')}
+            aria-label={t('historyTitle')}
+            className="border-ep-border bg-ep-surface-2 text-ep-muted hover:border-ep-border-strong hover:text-ep-text flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border">
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round">
+              <circle cx="12" cy="12" r="10" />
+              <polyline points="12 6 12 12 16 14" />
+            </svg>
+          </button>
+          <button
+            id="ep-btn-fullview"
             type="button"
             onClick={onOpenFullView}
             title={t('panelOpenFull')}
@@ -49,6 +71,7 @@ const Header = ({ listening, error, onOpenSettings, onOpenFullView }: Props) => 
             </svg>
           </button>
           <button
+            id="ep-btn-settings"
             type="button"
             onClick={onOpenSettings}
             title={t('panelSettings')}

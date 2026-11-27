@@ -1,5 +1,5 @@
 import { cn } from '../utils';
-import { forwardRef, useState } from 'react';
+import { createContext, forwardRef, useContext, useId, useMemo, useState } from 'react';
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from 'react';
 
 /* ============================================================
@@ -34,9 +34,10 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
 };
 
 const Button = forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ variant = 'ghost', size = 'md', loading, className, children, disabled, ...rest }, ref) => (
+  ({ variant = 'ghost', size = 'md', loading, className, children, disabled, type = 'button', ...rest }, ref) => (
     <button
       ref={ref}
+      type={type}
       disabled={disabled || loading}
       className={cn(BTN_BASE, BTN_VARIANTS[variant], BTN_SIZES[size], className)}
       {...rest}>
@@ -49,29 +50,71 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(
 );
 Button.displayName = 'Button';
 
+const FieldContext = createContext<{ id: string; description?: string; invalid?: boolean } | null>(null);
+
 // ---------- Input / Select ----------
 const FIELD_BASE =
   'w-full rounded-ep border border-ep-border bg-ep-bg px-3 py-2 text-[13px] text-ep-text placeholder:text-ep-faint focus:border-[var(--ep-accent)] focus:outline-none';
 
 type InputProps = InputHTMLAttributes<HTMLInputElement> & { invalid?: boolean };
 
-const Input = forwardRef<HTMLInputElement, InputProps>(({ className, invalid, ...rest }, ref) => (
-  <input
-    ref={ref}
-    aria-invalid={invalid || undefined}
-    className={cn(FIELD_BASE, invalid && 'border-[var(--ep-danger)]', className)}
-    {...rest}
-  />
-));
+const Input = forwardRef<HTMLInputElement, InputProps>(({ className, invalid, id, ...rest }, ref) => {
+  const field = useContext(FieldContext);
+  return (
+    <input
+      ref={ref}
+      id={id ?? field?.id}
+      aria-describedby={field?.description}
+      aria-invalid={invalid || field?.invalid || undefined}
+      className={cn(FIELD_BASE, (invalid || field?.invalid) && 'border-[var(--ep-danger)]', className)}
+      {...rest}
+    />
+  );
+});
 Input.displayName = 'Input';
 
-type SelectProps = SelectHTMLAttributes<HTMLSelectElement>;
+type SelectProps = SelectHTMLAttributes<HTMLSelectElement> & { size?: 'sm' | 'md' };
 
-const Select = forwardRef<HTMLSelectElement, SelectProps>(({ className, children, ...rest }, ref) => (
-  <select ref={ref} className={cn(FIELD_BASE, 'cursor-pointer', className)} {...rest}>
-    {children}
-  </select>
-));
+const SELECT_SIZES: Record<string, string> = {
+  sm: 'py-1.5 pl-3 pr-8 text-[12px]',
+  md: 'py-2 pl-3 pr-9 text-[13px]',
+};
+
+const Select = forwardRef<HTMLSelectElement, SelectProps>(({ className, children, id, size = 'md', ...rest }, ref) => {
+  const field = useContext(FieldContext);
+  return (
+    <div className="relative w-full">
+      <select
+        ref={ref}
+        id={id ?? field?.id}
+        aria-describedby={field?.description}
+        aria-invalid={field?.invalid || undefined}
+        className={cn(
+          'rounded-ep border-ep-border bg-ep-bg text-ep-text w-full cursor-pointer appearance-none border font-medium shadow-sm transition-colors',
+          'hover:border-ep-border-strong',
+          'focus:border-[var(--ep-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--ep-accent)]',
+          SELECT_SIZES[size],
+          className,
+        )}
+        {...rest}>
+        {children}
+      </select>
+      <span className="text-ep-muted pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2">
+        <svg
+          width="14"
+          height="14"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.5"
+          strokeLinecap="round"
+          strokeLinejoin="round">
+          <polyline points="6 9 12 15 18 9" />
+        </svg>
+      </span>
+    </div>
+  );
+});
 Select.displayName = 'Select';
 
 // ---------- Field (label + control + hint) ----------
@@ -79,23 +122,42 @@ const Field = ({
   label,
   hint,
   htmlFor,
+  error,
   children,
 }: {
   label: string;
   hint?: ReactNode;
   htmlFor?: string;
+  error?: string;
   children: ReactNode;
-}) => (
-  <div className="min-w-0">
-    <label
-      htmlFor={htmlFor}
-      className="text-ep-faint mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.1em]">
-      {label}
-    </label>
-    {children}
-    {hint && <p className="text-ep-faint mt-1 text-[11px] leading-relaxed">{hint}</p>}
-  </div>
-);
+}) => {
+  const id = useId();
+  const controlId = htmlFor ?? id;
+  const description =
+    [hint ? `${controlId}-hint` : '', error ? `${controlId}-error` : ''].filter(Boolean).join(' ') || undefined;
+  const context = useMemo(
+    () => ({ id: controlId, description, invalid: Boolean(error) }),
+    [controlId, description, error],
+  );
+  return (
+    <div className="min-w-0">
+      <label htmlFor={controlId} className="text-ep-muted mb-1.5 block text-xs font-semibold">
+        {label}
+      </label>
+      <FieldContext.Provider value={context}>{children}</FieldContext.Provider>
+      {hint && (
+        <p id={`${controlId}-hint`} className="text-ep-muted mt-1 text-xs leading-relaxed">
+          {hint}
+        </p>
+      )}
+      {error && (
+        <p id={`${controlId}-error`} role="alert" className="mt-1 text-xs text-[var(--ep-danger)]">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+};
 
 // ---------- Toggle ----------
 const Toggle = ({

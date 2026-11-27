@@ -25,6 +25,7 @@ export type EarpieceConfig = {
   targetThreshold: number;
   utteranceSettleMs: number;
   showVietnamese: boolean;
+  autoSuggest: boolean;
 };
 
 export type TestResult = { ok: boolean; latencyMs?: number; error?: string };

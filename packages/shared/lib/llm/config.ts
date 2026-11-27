@@ -12,6 +12,7 @@ export const DEFAULTS = {
 
   // Model backend.
   // 'anthropic'        -> api.anthropic.com, Messages API
+  // 'gemini'           -> generativelanguage.googleapis.com, Gemini API
   // 'openai-compatible'-> any /chat/completions endpoint (OpenRouter, Groq,
   //                       a local server, ...) set via baseUrl
   provider: 'anthropic',
@@ -104,6 +105,12 @@ export const DEFAULTS = {
 
   // UI
   showVietnamese: true,
+
+  // Auto-suggest: when true the pipeline automatically fires AI suggestions
+  // when it detects a question directed at the user.  When false the
+  // transcript, translation and manual "Answer that" button still work, but
+  // the extension never calls the LLM on its own.
+  autoSuggest: true,
 
   // Master switch
   listening: false,

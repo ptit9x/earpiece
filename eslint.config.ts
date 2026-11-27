@@ -1,15 +1,16 @@
 import { fixupConfigRules } from '@eslint/compat';
 import { FlatCompat } from '@eslint/eslintrc';
 import js from '@eslint/js';
+import { defineConfig } from 'eslint/config';
 import { flatConfigs as importXFlatConfig } from 'eslint-plugin-import-x';
 import jsxA11y from 'eslint-plugin-jsx-a11y';
 import eslintPluginPrettierRecommended from 'eslint-plugin-prettier/recommended';
 import reactPlugin from 'eslint-plugin-react';
 import { browser, es2020, node } from 'globals';
-import { config, configs as tsConfigs, parser as tsParser } from 'typescript-eslint';
+import { configs as tsConfigs, parser as tsParser } from 'typescript-eslint';
 import type { FixupConfigArray } from '@eslint/compat';
 
-export default config(
+export default defineConfig(
   // Shared configs
   js.configs.recommended,
   ...tsConfigs.recommended,
@@ -94,6 +95,15 @@ export default config(
     linterOptions: {
       reportUnusedDisableDirectives: 'error',
     },
+  },
+  {
+    files: ['**/tests/*.{mjs,cjs}'],
+    languageOptions: { globals: { ...node, chrome: 'readonly' } },
+    rules: { '@typescript-eslint/no-require-imports': 'off' },
+  },
+  {
+    files: ['chrome-extension/public/theme.js'],
+    languageOptions: { globals: { ...browser, chrome: 'readonly' } },
   },
   // Overrides Rules
   {

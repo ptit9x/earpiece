@@ -33,12 +33,7 @@ input {
 
 /* Animated shimmering placeholder for thinking states */
 .ep-shimmer {
-  background: linear-gradient(
-    90deg,
-    var(--ep-glass) 25%,
-    var(--ep-border-strong) 50%,
-    var(--ep-glass) 75%
-  );
+  background: linear-gradient(90deg, var(--ep-glass) 25%, var(--ep-border-strong) 50%, var(--ep-glass) 75%);
   background-size: 200% 100%;
   animation: shimmer 1.4s linear infinite;
 }

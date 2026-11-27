@@ -23,3 +23,7 @@ tsconfig.tsbuildinfo
 
 # compiled
 **/tailwind-output.css
+
+# Browser verification artifacts
+.playwright-cli/
+output/playwright/

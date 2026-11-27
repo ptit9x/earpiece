@@ -20,7 +20,8 @@
     "lint:fix": "pnpm lint --fix",
     "format": "prettier . --write --ignore-path ../../.prettierignore",
     "type-check": "tsc --noEmit",
-    "postinstall": "pnpm ready"
+    "postinstall": "pnpm ready",
+    "test": "pnpm ready && node --test tests/*.test.mjs"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.104.0",

@@ -8,80 +8,79 @@ import Transcript from './features/transcript/Transcript';
 import { t } from '@extension/i18n';
 import { useStorage, withErrorBoundary, withSuspense } from '@extension/shared';
 import { exampleThemeStorage } from '@extension/storage';
-import { ErrorDisplay, LoadingSpinner } from '@extension/ui';
+import { ErrorDisplay, LoadingSpinner, Select } from '@extension/ui';
 import { useEffect, useState } from 'react';
 
 const SidePanel = () => {
   const { isLight } = useStorage(exampleThemeStorage);
   const session = useSession();
-  const { ref: transcriptRef, onContentGrows } = useAutoScroll<HTMLDivElement>();
+  const { ref: transcriptRef, onContentGrows, onScroll } = useAutoScroll<HTMLDivElement>();
+  const [copyNotice, setCopyNotice] = useState('');
+  const { turns, translations, translateTurn } = session;
   const [autoTranslate, setAutoTranslate] = useState(false);
 
   useEffect(() => {
     onContentGrows();
-  }, [session.turns, onContentGrows]);
+  }, [session.turns, session.translations, session.suggestion, onContentGrows]);
 
   // Auto-translate: fire translation for remote turns that don't have one yet.
   useEffect(() => {
     if (!autoTranslate) return;
-    const pending = session.turns.filter(turn => turn.speaker !== 'me' && !session.translations[turn.id]);
-    pending.forEach(turn => session.translateTurn(turn.id));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoTranslate, session.turns]);
+    const pending = turns.filter(turn => turn.speaker !== 'me' && !translations[turn.id]);
+    pending.forEach(turn => translateTurn(turn.id));
+  }, [autoTranslate, turns, translations, translateTurn]);
 
   const copyText = async (text: string) => {
     try {
       await navigator.clipboard.writeText(text);
+      setCopyNotice(t('panelCopied'));
     } catch {
-      /* clipboard unavailable */
+      setCopyNotice(t('copyFailed'));
+      throw new Error(t('copyFailed'));
     }
   };
 
   return (
-    <div className={`${isLight ? '' : 'dark'} bg-ep-bg text-ep-text flex h-screen w-full flex-col font-sans`}>
+    <div
+      id="ep-side-panel"
+      className={`${isLight ? 'light' : 'dark'} bg-ep-bg text-ep-text flex h-screen min-h-0 w-full flex-col overflow-hidden font-sans`}>
       <Header
         listening={session.listening}
         error={session.error}
         onOpenSettings={() => chrome.runtime.openOptionsPage()}
-        onOpenFullView={() => chrome.tabs.create({ url: chrome.runtime.getURL('side-panel/index.html') })}
+        onOpenFullView={async () => {
+          const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+          const url = new URL(chrome.runtime.getURL('side-panel/index.html'));
+          const originatingTab = new URLSearchParams(window.location.search).get('tabId');
+          if (originatingTab || tab?.id) url.searchParams.set('tabId', originatingTab || String(tab?.id));
+          await chrome.tabs.create({ url: url.href });
+        }}
       />
 
       {session.scenarios.length > 0 && (
-        <div className="px-4 pb-1 pt-4">
-          <div className="relative">
-            <select
-              value={session.activeScenario}
-              onChange={e => session.changeScenario(e.target.value)}
-              title={t('panelScenario')}
-              className="border-ep-border bg-ep-surface text-ep-text hover:border-ep-border-strong w-full cursor-pointer appearance-none rounded-xl border py-2.5 pl-4 pr-10 text-[13px] font-medium shadow-sm transition-colors focus:border-[var(--ep-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--ep-accent)]">
-              {session.scenarios.map(s => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
-            <span className="text-ep-muted pointer-events-none absolute right-4 top-1/2 -translate-y-1/2">
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round">
-                <polyline points="6 9 12 15 18 9"></polyline>
-              </svg>
-            </span>
-          </div>
+        <div id="ep-scenario-bar" className="px-4 pb-1 pt-4">
+          <Select
+            value={session.activeScenario}
+            onChange={e => session.changeScenario(e.target.value)}
+            title={t('panelScenario')}>
+            {session.scenarios.map(s => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </Select>
         </div>
       )}
 
       <ControlBar
         listening={session.listening}
-        busy={false}
+        busy={session.busy}
+        canAnswer={session.turns.some(turn => turn.speaker !== 'me')}
+        thinking={session.thinking}
+        autoSuggest={session.autoSuggest}
         onToggle={session.toggleListening}
         onAnswerLast={session.answerLast}
+        onAutoSuggestChange={session.setAutoSuggest}
       />
 
       <StatusLine
@@ -91,7 +90,24 @@ const SidePanel = () => {
         debugMode={session.debugMode}
       />
 
+      {session.source && (
+        <p id="ep-source-line" className="text-ep-muted px-4 text-xs">
+          {session.source === 'captions' ? t('panelSourceCaptions') : t('panelSourceSpeech')}
+        </p>
+      )}
+      {session.interim && (
+        <p id="ep-interim" role="status" className="text-ep-muted break-words px-4 text-xs">
+          {session.interim}
+        </p>
+      )}
+
+      {copyNotice && (
+        <p role="status" className="px-4 text-xs">
+          {copyNotice}
+        </p>
+      )}
       <SuggestionCard
+        key={session.suggestion?.ts ?? 'empty'}
         suggestion={session.suggestion}
         thinking={session.thinking}
         message={session.notice}
@@ -101,7 +117,11 @@ const SidePanel = () => {
       {session.turns.length === 0 ? (
         <EmptyState />
       ) : (
-        <div ref={transcriptRef} className="flex flex-1 flex-col overflow-y-auto">
+        <div
+          id="ep-transcript-scroll"
+          ref={transcriptRef}
+          onScroll={onScroll}
+          className="min-h-0 flex-1 overflow-y-auto">
           <Transcript
             turns={session.turns}
             translations={session.translations}
@@ -109,14 +129,18 @@ const SidePanel = () => {
             onAutoTranslateChange={setAutoTranslate}
             onSuggest={session.suggestTurn}
             onTranslate={session.translateTurn}
-            onCopy={copyText}
+            onCopy={text => {
+              void copyText(text).catch(() => {});
+            }}
           />
         </div>
       )}
 
       {/* Promotional Footer */}
-      <div className="border-ep-border bg-ep-surface text-ep-text-muted border-t py-2 text-center text-[11px] opacity-80 transition-opacity hover:opacity-100">
-        Made with ❤️ by{' '}
+      <div
+        id="ep-footer"
+        className="border-ep-border bg-ep-surface text-ep-text-muted border-t py-2 text-center text-[11px] opacity-80 transition-opacity hover:opacity-100">
+        {t('panelMadeBy')}{' '}
         <a
           href="https://www.youtube.com/@laptrinhlacuocsong"
           target="_blank"

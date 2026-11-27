@@ -27,7 +27,12 @@ const manifest = {
   },
   version: packageJson.version,
   description: '__MSG_extensionDescription__',
-  host_permissions: ['https://api.anthropic.com/*', 'https://openrouter.ai/*', 'https://api.z.ai/*'],
+  host_permissions: [
+    'https://api.anthropic.com/*',
+    'https://openrouter.ai/*',
+    'https://api.z.ai/*',
+    'https://generativelanguage.googleapis.com/*',
+  ],
   permissions: ['storage', 'tabCapture', 'offscreen', 'sidePanel', 'activeTab', 'scripting'],
   options_page: 'options/index.html',
   background: {
@@ -43,7 +48,7 @@ const manifest = {
   content_scripts: [
     {
       matches: ['https://meet.google.com/*', '*://*.zoom.us/*', '*://*.teams.microsoft.com/*'],
-      js: ['content/all.iife.js', 'content-ui/all.iife.js'],
+      js: ['content/all.iife.js'],
       css: ['content.css'],
     },
   ],

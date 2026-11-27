@@ -17,7 +17,7 @@
   --ep-border-strong: rgba(255, 255, 255, 0.13);
   --ep-text: #f2f4f8;
   --ep-text-muted: #9ba1ad;
-  --ep-text-faint: #6b7280;
+  --ep-text-faint: #8a93a3;
   --ep-accent: #6366f1;
   --ep-accent-2: #8b5cf6;
   --ep-success: #34d399;
@@ -26,7 +26,8 @@
   --ep-glass: rgba(255, 255, 255, 0.04);
 }
 
-:root.light {
+:root.light,
+.light {
   --ep-bg: #fafbfc;
   --ep-surface: #ffffff;
   --ep-surface-2: #f4f5f8;
@@ -35,7 +36,7 @@
   --ep-border-strong: rgba(0, 0, 0, 0.14);
   --ep-text: #111827;
   --ep-text-muted: #6b7280;
-  --ep-text-faint: #9ca3af;
+  --ep-text-faint: #5b6472;
   --ep-accent: #4f46e5;
   --ep-accent-2: #7c3aed;
   --ep-success: #059669;
@@ -44,7 +45,12 @@
   --ep-glass: rgba(255, 255, 255, 0.65);
 }
 
+html,
 body {
+  min-height: 100%;
+  background-color: var(--ep-bg);
+  color: var(--ep-text);
+
   margin: 0;
   padding: 0;
   box-sizing: border-box;
@@ -85,4 +91,14 @@ code {
 }
 *::-webkit-scrollbar-track {
   background: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
 }

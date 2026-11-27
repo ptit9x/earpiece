@@ -10,3 +10,4 @@ export * from './caption-parse.js';
 export * from './scenarios.js';
 export * from './llm.js';
 export { ApiError } from './claude-client.js';
+export { GEMINI_MODELS, GEMINI_DEFAULT_MODEL } from './gemini-client.js';

@@ -3,6 +3,15 @@
 import 'webextension-polyfill';
 import {
   getConfig,
+  validateConfig,
+  createMeeting,
+  saveMeetingTurn,
+  finishMeeting,
+  listMeetings,
+  getMeeting,
+  deleteMeeting,
+  appendMeetingChat,
+  askMeeting,
   setConfig,
   nameVariants,
   ConversationBuffer,
@@ -21,16 +30,54 @@ import {
   ApiError,
 } from '@extension/shared';
 
-// Open the side panel when the toolbar action is clicked
-if (chrome.sidePanel) {
-  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
-}
+// Capture the tab's media stream ID the moment the user clicks the toolbar
+// icon.  This is the only instant where Chrome grants activeTab for the
+// target page.  Storing it lets the side panel (or any later start request)
+// use it without needing a fresh grant.
+//
+// CRITICAL ORDER: getMediaStreamId() MUST be called BEFORE sidePanel.open().
+// Both consume the user gesture, but Chrome dispatches permission checks
+// synchronously when the promise is initiated.  If sidePanel.open() runs
+// first it exhausts the gesture and getMediaStreamId() fails with
+// "Extension has not been invoked for the current page".
+//
+// The listener must be synchronous (not async) so both calls are initiated
+// in the same microtask as the click event.
+chrome.action.onClicked.addListener(tab => {
+  // 1. Grab the stream ID FIRST — requires the user gesture + activeTab.
+  if (tab?.id) {
+    chrome.tabCapture
+      .getMediaStreamId({ targetTabId: tab.id })
+      .then(streamId => {
+        console.log('[Earpiece] pre-captured stream ID for tab', tab.id);
+        state.pendingStreamId = streamId;
+        state.pendingTabId = tab.id;
+      })
+      .catch(err => {
+        console.warn('[Earpiece] pre-capture failed:', err?.message || err);
+        state.pendingStreamId = null;
+        state.pendingTabId = null;
+      });
+  }
+  // 2. Open the side panel SECOND — still within the same synchronous handler.
+  if (chrome.sidePanel) {
+    chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
+  }
+});
 
 const OFFSCREEN_PATH = 'offscreen/offscreen.html';
 
 const state = {
   listening: false,
+  lifecycle: null,
+  suggestionRequest: 0,
+  translationRequests: new Map(),
+  meetingId: null,
   tabId: null,
+  // Stream ID pre-captured when the user clicks the toolbar icon (the only
+  // moment Chrome grants activeTab for the target tab).
+  pendingStreamId: null,
+  pendingTabId: null,
   buffer: new ConversationBuffer(),
   // Rolling samples of remote (tab) audio activity, used to label who spoke.
   activity: [],
@@ -42,6 +89,8 @@ const state = {
   ports: new Set(),
   // Mirrored from config so the synchronous transcript path can read it.
   debugAllRemote: false,
+  // Whether to automatically fire AI suggestions on detected questions.
+  autoSuggest: true,
   // Interim results arrive only while speech is in progress, so the last one
   // is the best available "still talking" signal.
   lastInterimTs: 0,
@@ -86,8 +135,45 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
 async function handleMessage(msg, sender) {
   switch (msg?.type) {
+    case 'history-list':
+      return {
+        meetings: (await listMeetings())
+          .filter(
+            meeting =>
+              !msg.search ||
+              `${meeting.title} ${meeting.turns.map(turn => turn.text).join(' ')}`
+                .toLowerCase()
+                .includes(String(msg.search).toLowerCase()),
+          )
+          .map(({ turns, chat, ...meeting }) => ({ ...meeting, turnCount: turns.length })),
+        activeId: state.meetingId,
+      };
+
+    case 'history-get':
+      return { meeting: await getMeeting(msg.id) };
+
+    case 'history-delete':
+      if (msg.id === state.meetingId) throw new Error('Stop listening before deleting this meeting.');
+      await deleteMeeting(msg.id);
+      return {};
+
+    case 'history-chat': {
+      const meeting = await getMeeting(msg.id);
+      const question = String(msg.question || '').trim();
+      const answer = await askMeeting(meeting, question, await getConfig());
+      const updated = await appendMeetingChat(msg.id, [
+        { role: 'user', text: question, ts: Date.now() },
+        { role: 'assistant', text: answer, ts: Date.now() },
+      ]);
+      return { meeting: updated };
+    }
+
     case 'get-state':
       return {
+        requestId: state.suggestionRequest,
+        thinking: Boolean(state.inflight),
+        source: state.source,
+        translations: Object.fromEntries(state.translations),
         listening: state.listening,
         tabId: state.tabId,
         turns: state.buffer.recent(6),
@@ -97,6 +183,8 @@ async function handleMessage(msg, sender) {
       };
 
     case 'set-config': {
+      const invalid = validateConfig(msg.patch || {});
+      if (invalid) throw new Error(`Invalid setting: ${invalid}`);
       const cfg = await setConfig(msg.patch || {});
       state.debugAllRemote = Boolean(cfg.debugAllRemote);
       mirrorConfig(cfg);
@@ -106,10 +194,10 @@ async function handleMessage(msg, sender) {
     }
 
     case 'start':
-      return startListening(msg.tabId ?? sender?.tab?.id);
+      return runLifecycle(() => startListening(msg.tabId ?? sender?.tab?.id, msg.streamId));
 
     case 'stop':
-      return stopListening();
+      return runLifecycle(stopListening);
 
     case 'transcript-final':
       if (state.source !== 'speech') return {};
@@ -154,7 +242,7 @@ async function handleMessage(msg, sender) {
       return {};
 
     case 'test-connection':
-      return testConnection();
+      return testConnection(msg.config);
 
     case 'panel-ready':
       // The side panel can be opened mid-meeting; replay the current state so
@@ -166,7 +254,10 @@ async function handleMessage(msg, sender) {
     case 'force-suggest':
       // The user pointed at a line and said "this one was for me". Skip
       // detection entirely - their judgement beats the heuristic.
-      forceSuggest(msg);
+      void forceSuggest(msg).catch(error => {
+        state.lastError = String(error.message || error);
+        broadcast({ type: 'status', status: 'error', detail: state.lastError });
+      });
       return {};
 
     case 'translate-turn':
@@ -197,17 +288,58 @@ function mirrorConfig(cfg) {
   state.glossary = cfg.glossary || [];
   state.mergePolicy = cfg.mergePolicy || 'sentence';
   state.noise = { minConfidence: cfg.minConfidence, minWords: cfg.minWords };
+  state.autoSuggest = cfg.autoSuggest !== false;
+}
+
+function reportHistoryError(error) {
+  broadcast({
+    type: 'warning',
+    warning: `Meeting history could not be saved: ${error.message}. Export or delete older meetings to free storage.`,
+  });
+}
+
+function persistTurn(turn) {
+  if (state.meetingId) saveMeetingTurn(state.meetingId, turn).catch(reportHistoryError);
 }
 
 // ---------------------------------------------------------------- lifecycle
 
-async function startListening(tabId) {
+function runLifecycle(operation) {
+  if (state.lifecycle) throw new Error('A capture operation is already in progress.');
+  const pending = operation();
+  state.lifecycle = pending;
+  return pending.finally(() => {
+    if (state.lifecycle === pending) state.lifecycle = null;
+  });
+}
+
+async function startListening(tabId, preStreamId) {
   if (state.listening) return { listening: true };
   if (!tabId) throw new Error('No meeting tab to listen to.');
 
-  // Request the stream ID before storage reads or offscreen creation so the
-  // user-triggered start message reaches tabCapture without extra awaits.
-  const streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tabId });
+  // Use in order of preference:
+  // 1. Stream ID passed directly (e.g. from keyboard shortcut handler)
+  // 2. Stream ID pre-captured when the toolbar icon was clicked
+  // 3. Fall back to requesting one now (works only if activeTab is still live)
+  let streamId = preStreamId;
+  if (!streamId && state.pendingStreamId && state.pendingTabId === tabId) {
+    streamId = state.pendingStreamId;
+  }
+  // Consume the pending capture regardless — it is single-use.
+  state.pendingStreamId = null;
+  state.pendingTabId = null;
+  if (!streamId) {
+    // Last resort — will only succeed from contexts with an active grant
+    // (keyboard shortcut, or action click that hasn't been consumed).
+    try {
+      streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tabId });
+    } catch (captureErr) {
+      console.error('[Earpiece] tab capture failed:', captureErr);
+      throw new Error(
+        'Could not capture meeting audio. Click the Earpiece icon while on the meeting tab, then press Start.',
+      );
+    }
+  }
   const cfg = await getConfig();
   const tab = await chrome.tabs.get(tabId);
   const url = new URL(tab.url || 'about:blank');
@@ -225,6 +357,10 @@ async function startListening(tabId) {
     maxAgeMs: cfg.contextMaxAgeMs,
   });
   state.lastError = null;
+  state.lastSuggestion = null;
+  state.inflight?.abort();
+  state.inflight = null;
+  broadcast({ type: 'session-reset', requestId: ++state.suggestionRequest });
   state.droppedCount = 0;
   state.debugAllRemote = Boolean(cfg.debugAllRemote);
   mirrorConfig(cfg);
@@ -235,6 +371,8 @@ async function startListening(tabId) {
   captionState.clear();
   state.translations.clear();
   try {
+    const meeting = await createMeeting(tab.title || 'Meeting');
+    state.meetingId = meeting.id;
     await ensureOffscreen();
     const capture = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'start-capture', streamId });
     if (!capture?.ok) throw new Error(capture?.error || 'Could not capture meeting audio.');
@@ -281,6 +419,12 @@ async function stopListening() {
   clearTimeout(state.captionWatchdog);
   state.inflight?.abort();
   state.inflight = null;
+  broadcast({ type: 'suggestion-finished', requestId: ++state.suggestionRequest });
+  for (const [turnId, request] of state.translationRequests) {
+    request.abort();
+    broadcast({ type: 'translation', turnId, origin: state.buffer.byId(turnId)?.text, error: 'Translation canceled.' });
+  }
+  state.translationRequests.clear();
 
   if (state.tabId != null) {
     try {
@@ -297,6 +441,15 @@ async function stopListening() {
     /* no offscreen doc */
   }
 
+  if (state.meetingId) {
+    const id = state.meetingId;
+    state.meetingId = null;
+    try {
+      await finishMeeting(id);
+    } catch (error) {
+      reportHistoryError(error);
+    }
+  }
   await setConfig({ listening: false });
   broadcast({ type: 'status', status: 'idle' });
   return { listening: false };
@@ -319,16 +472,31 @@ chrome.tabs.onRemoved.addListener(tabId => {
 });
 
 chrome.commands.onCommand.addListener(async command => {
-  if (command === 'toggle-listening') {
-    if (state.listening) await stopListening();
-    else {
-      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (tab?.id) await startListening(tab.id);
+  try {
+    if (command === 'toggle-listening') {
+      if (state.listening) await runLifecycle(stopListening);
+      else {
+        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        if (!tab?.id) throw new Error('No active tab found.');
+        // Keyboard shortcuts grant activeTab, so grab a stream ID here.
+        let streamId;
+        try {
+          streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tab.id });
+        } catch {
+          // Will fall through to startListening's own fallback / error.
+        }
+        await runLifecycle(() => startListening(tab.id, streamId));
+      }
     }
-  }
-  if (command === 'dismiss-suggestion') {
-    state.lastSuggestion = null;
-    broadcast({ type: 'dismiss' });
+    if (command === 'dismiss-suggestion') {
+      state.lastSuggestion = null;
+      state.inflight?.abort();
+      state.inflight = null;
+      broadcast({ type: 'dismiss', requestId: ++state.suggestionRequest });
+    }
+  } catch (error) {
+    state.lastError = String(error.message || error);
+    broadcast({ type: 'status', status: 'error', detail: state.lastError });
   }
 });
 
@@ -357,6 +525,7 @@ async function onCaption({ name, text, ts }) {
     if (last && last.speaker === speaker) {
       last.text = `${last.text} ${delta}`.replace(/\s+/g, ' ');
       last.parts[last.parts.length - 1] = delta;
+      persistTurn(last);
       broadcast({ type: 'turn', turn: last });
       return;
     }
@@ -480,6 +649,7 @@ function onTranscript({ text, confidence, ts, durationMs, speaker: knownSpeaker 
   // longer describes it.
   if (turn.text.length !== wasLength) invalidateTranslation(turn.id);
 
+  persistTurn(turn);
   broadcast({ type: 'turn', turn });
 
   // Wait for the speaker to actually finish. Another final result inside the
@@ -494,7 +664,9 @@ function onTranscript({ text, confidence, ts, durationMs, speaker: knownSpeaker 
     state.evaluateAttempts = 0;
     state.pendingSince = Date.now();
   }
-  getConfig().then(cfg => scheduleEvaluate(cfg));
+  getConfig().then(cfg => {
+    if (cfg.autoSuggest !== false) scheduleEvaluate(cfg);
+  });
 }
 
 // How long to wait is a property of what was said, not a constant. An open
@@ -610,7 +782,8 @@ async function requestSuggestion({ cfg, text, detection, forced }) {
     controller.abort();
   }, cfg.requestTimeoutMs);
 
-  broadcast({ type: 'thinking' });
+  const requestId = ++state.suggestionRequest;
+  broadcast({ type: 'thinking', requestId });
   const startedAt = performance.now();
 
   try {
@@ -633,12 +806,12 @@ async function requestSuggestion({ cfg, text, detection, forced }) {
       // read options out of it. Almost always a truncated response.
       const detail = 'Model replied but returned no usable options. Raise max tokens or try another model.';
       state.lastError = detail;
-      broadcast({ type: 'status', status: 'error', detail });
+      broadcast({ type: 'status', status: 'error', detail, requestId });
       return;
     }
 
     if (!result.for_me || !result.options.length) {
-      broadcast({ type: 'not-for-me' });
+      broadcast({ type: 'not-for-me', requestId });
       return;
     }
 
@@ -649,8 +822,9 @@ async function requestSuggestion({ cfg, text, detection, forced }) {
       ts: Date.now(),
     };
     state.lastSuggestion = suggestion;
-    broadcast({ type: 'suggestion', suggestion });
+    broadcast({ type: 'suggestion', suggestion, requestId });
   } catch (err) {
+    if (requestId !== state.suggestionRequest) return;
     // A newer utterance aborting this one is normal; a timeout is not.
     if (err?.name === 'AbortError' && !timedOut) return;
     const message = timedOut
@@ -659,9 +833,10 @@ async function requestSuggestion({ cfg, text, detection, forced }) {
         ? err.message
         : String(err?.message || err);
     state.lastError = message;
-    broadcast({ type: 'status', status: 'error', detail: message });
+    broadcast({ type: 'status', status: 'error', detail: message, requestId });
   } finally {
     clearTimeout(timeout);
+    broadcast({ type: 'suggestion-finished', requestId });
     if (state.inflight === controller) state.inflight = null;
   }
 }
@@ -673,8 +848,10 @@ async function requestSuggestion({ cfg, text, detection, forced }) {
 // meeting.
 const TEST_TIMEOUT_MS = 30000;
 
-async function testConnection() {
-  const cfg = await getConfig();
+async function testConnection(draft) {
+  const cfg = draft ? { ...(await getConfig()), ...draft } : await getConfig();
+  const invalid = validateConfig(cfg);
+  if (invalid) throw new Error(`Invalid setting: ${invalid}`);
   const incoming = 'Viet, can you check whether the UAT screen matches the Figma?';
   const detection = {
     score: 1,
@@ -694,7 +871,12 @@ async function testConnection() {
       throw new Error(`Base URL is not a valid URL: ${cfg.baseUrl}`);
     }
   } else {
-    host = 'api.anthropic.com';
+    host =
+      cfg.provider === 'zhipu'
+        ? 'api.z.ai'
+        : cfg.provider === 'gemini'
+          ? 'generativelanguage.googleapis.com'
+          : 'api.anthropic.com';
   }
 
   // Without this a queued free-tier route hangs the popup indefinitely.
@@ -754,35 +936,38 @@ function sendToPanel(payload) {
 
 async function translateTurn(turnId) {
   const turn = state.buffer.byId(turnId);
-  if (!turn) return;
-
+  if (!turn || state.translationRequests.has(turnId)) return;
+  const origin = turn.text;
   const cached = state.translations.get(turnId);
-  if (cached) {
-    broadcast({ type: 'translation', turnId, vi: cached, origin: turn.text });
+  if (cached?.origin === origin) {
+    broadcast({ type: 'translation', turnId, ...cached });
     return;
   }
-
-  broadcast({ type: 'translation', turnId, pending: true, origin: turn.text });
-
   const controller = new AbortController();
+  state.translationRequests.set(turnId, controller);
+  broadcast({ type: 'translation', turnId, pending: true, origin });
   const timer = setTimeout(() => controller.abort(), 12000);
   try {
     const cfg = await getConfig();
-    const vi = await translate(cfg, turn.text, controller.signal);
+    const vi = await translate(cfg, origin, controller.signal);
+    if (state.translationRequests.get(turnId) !== controller || state.buffer.byId(turnId)?.text !== origin) return;
     if (!vi) throw new Error('Empty translation.');
-    // Key on the id, not the text: a turn that merges later keeps its id and
-    // will simply be retranslated on the next click.
-    state.translations.set(turnId, vi);
-    broadcast({ type: 'translation', turnId, vi, origin: turn.text });
+    state.translations.set(turnId, { vi, origin });
+    broadcast({ type: 'translation', turnId, vi, origin });
   } catch (err) {
-    const message = err?.name === 'AbortError' ? 'Translation timed out.' : String(err?.message || err);
-    broadcast({ type: 'translation', turnId, error: message, origin: turn.text });
+    if (state.translationRequests.get(turnId) === controller) {
+      const error = err?.name === 'AbortError' ? 'Translation timed out.' : String(err?.message || err);
+      broadcast({ type: 'translation', turnId, error, origin });
+    }
   } finally {
     clearTimeout(timer);
+    if (state.translationRequests.get(turnId) === controller) state.translationRequests.delete(turnId);
   }
 }
 
 // A merged turn's text changed, so any translation of it is stale.
 function invalidateTranslation(turnId) {
   state.translations.delete(turnId);
+  state.translationRequests.get(turnId)?.abort();
+  state.translationRequests.delete(turnId);
 }

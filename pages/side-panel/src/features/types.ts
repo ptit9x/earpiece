@@ -1,7 +1,7 @@
 // Shared view types for the side panel (frozen message contract — view only)
 
 export type Turn = {
-  id: string;
+  id: number;
   speaker: string;
   text: string;
   parts: string[];
@@ -18,6 +18,7 @@ export type Suggestion = {
   heard: string;
   intent: string;
   latencyMs: number;
+  ts: number;
 };
 
 export type ScenarioInfo = {
