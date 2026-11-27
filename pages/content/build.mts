@@ -26,6 +26,10 @@ const configs = Object.entries(getContentScriptEntries(matchesDir)).map(([name, 
         fileName: name,
       },
       outDir: resolve(rootDir, '..', '..', 'dist', 'content'),
+      // Multiple entries share this output directory and build in parallel.
+      // The default withPageConfig sets emptyOutDir: true in production,
+      // which causes the second build to delete the first one's output.
+      emptyOutDir: false,
     },
   }),
 );

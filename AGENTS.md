@@ -27,7 +27,7 @@ pages/
     features/session/useSession.ts # Panel runtime messaging and session state
     features/transcript/          # Transcript and per-turn actions
     features/suggestion/          # Reply options
-  options/src/                   # Provider/model and recognition settings
+  options/src/                   # Settings and #history meeting library with AI chat/export
   content/src/matches/all/       # Google Meet caption DOM observer
   content-ui/src/matches/all/    # Injected shadow-DOM boilerplate UI, not the reply panel
   content-runtime/, new-tab/, devtools/, devtools-panel/ # Remaining boilerplate
@@ -56,6 +56,7 @@ There is no `pages/offscreen`, `pages/popup`, or `packages/shared/lib/messages.t
 
 Runtime messages currently use string `type` values, with optional `target: 'offscreen'` or `panel: true` routing. Request responses generally use `{ ok, ...result }` or `{ ok: false, error }`.
 
+- History requests: `history-list` (searchable metadata), `history-get` (selected meeting detail), `history-chat`, and `history-delete`; handled by the background. The options page hash route `#history` hosts the library.
 - Panel/config requests include `get-state`, `set-config`, `start`, `stop`, `panel-ready`, `force-suggest`, `translate-turn`, `list-scenarios`, `test-connection`, and `clear-context`.
 - Offscreen commands include `start-capture`, `stop-capture`, `start-stt`, and `stop-stt`.
 - Background events include `status`, `turn`, `interim`, `suggestion`, `source`, `warning`, and `dismiss`; check the sender and receiver for full payloads.
@@ -66,7 +67,7 @@ Runtime messages currently use string `type` values, with optional `target: 'off
 - `packages/shared/lib/llm/config.ts` defines `DEFAULTS`, `getConfig`, and `setConfig`. Settings are individual keys in `chrome.storage.local`, including the runtime-supplied API key.
 - `packages/shared/lib/hooks/use-config.ts` defines `EarpieceConfig`; keep types, defaults, settings controls, and background config mirrors aligned.
 - Prefer existing hooks in `use-config-queries.ts` for config, models, scenarios, and connection testing. Maintain query invalidation/cache updates when adding mutations.
-- Conversation turns, capture state, and translation cache live in service-worker memory; do not describe transcript history as persisted.
+- Live context turns, capture state, and translation cache live in worker memory. Recognized transcript turns and AI chat are persisted per meeting in `chrome.storage.local` under `earpiece.meeting.<uuid>` through `packages/shared/lib/meeting-history.ts`. The archive is independent of the rolling context buffer. History mutations must use the background queue to prevent lost updates.
 - Several pipeline files use `@ts-nocheck` and disabled ESLint. A passing build does not prove those files are type-safe. Avoid expanding these suppressions.
 
 ## Hard rules and known limitations
@@ -96,7 +97,7 @@ pnpm e2e                             # Builds/zips, then runs WebdriverIO
 pnpm module-manager                  # Interactive boilerplate module management
 ```
 
-- `@extension/shared` has no wired Vitest suite. `pnpm -F chrome-extension test` uses Node’s built-in test runner for offscreen track routing, restart/stop, and startup failure regressions with mocked browser boundaries; it does not replace manual Chrome verification.
+- `pnpm -F @extension/shared test` builds the package and runs Node tests for archive writes, export escaping, quota recovery, and AI prompt dispatch. There is no Vitest suite. `pnpm -F chrome-extension test` uses Node’s built-in test runner for offscreen track routing, restart/stop, and startup failure regressions with mocked browser boundaries; it does not replace manual Chrome verification.
 - For new pure logic tests, wire a runner in the owning package first. Prioritize caption deltas, buffer merging, target detection, endpointing, and provider response parsing.
 - Existing E2E tests include legacy popup/template assumptions. Inspect the specs and configuration before treating them as product coverage.
 - For capture/UI changes, manually load `dist/` in `chrome://extensions`, open an allowed meeting tab, and verify start/stop, permissions, audio playback, captions and fallback, suggestion/dismiss, translation, and settings persistence. Check both service-worker and offscreen consoles.

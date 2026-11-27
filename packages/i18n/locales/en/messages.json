@@ -73,6 +73,9 @@
   "panelAnswerThat": {
     "message": "Answer that"
   },
+  "panelAutoSuggest": {
+    "message": "AI Suggest"
+  },
   "panelCopyOpt": {
     "message": "Copy option"
   },
@@ -117,5 +120,221 @@
   },
   "panelAutoTranslate": {
     "message": "Auto-translate"
+  },
+  "historyTitle": {
+    "message": "Meeting library"
+  },
+  "historyOpen": {
+    "message": "History"
+  },
+  "historyTurns": {
+    "message": "transcript turns"
+  },
+  "historyRecording": {
+    "message": "Recording"
+  },
+  "historyExportMd": {
+    "message": "Export Markdown"
+  },
+  "historyExportCsv": {
+    "message": "Export CSV"
+  },
+  "historyDelete": {
+    "message": "Delete"
+  },
+  "historyDeleteConfirm": {
+    "message": "Permanently delete this transcript and AI chat?"
+  },
+  "historyCancel": {
+    "message": "Cancel"
+  },
+  "historyTranscript": {
+    "message": "Transcript"
+  },
+  "historyNoTranscript": {
+    "message": "No speech saved yet."
+  },
+  "historyChat": {
+    "message": "Ask AI about this meeting"
+  },
+  "historyAiNotice": {
+    "message": "Questions send this transcript and recent chat to your configured AI provider."
+  },
+  "historyChatEmpty": {
+    "message": "Generate meeting notes or ask about decisions, tasks, and next steps."
+  },
+  "historyYou": {
+    "message": "You"
+  },
+  "historyThinking": {
+    "message": "AI is preparing an answer…"
+  },
+  "historySummarize": {
+    "message": "Generate meeting notes"
+  },
+  "historySummaryPrompt": {
+    "message": "Write meeting notes with: overview, key points, decisions, action items with owner and deadline when stated, and open questions. Cite timestamps. Clearly mark missing owners or deadlines."
+  },
+  "historyQuestion": {
+    "message": "Your question"
+  },
+  "historySend": {
+    "message": "Send"
+  },
+  "historyLocalNotice": {
+    "message": "Transcripts and AI chats are saved in this browser profile, not audio recordings. Export to keep a backup; uninstalling the extension removes local history."
+  },
+  "historyLoading": {
+    "message": "Loading meetings…"
+  },
+  "historyEmpty": {
+    "message": "Start listening in a meeting to save your first transcript. Previous unsaved calls cannot be recovered."
+  },
+  "historySearch": {
+    "message": "Search meetings and transcripts"
+  },
+  "historyNoResults": {
+    "message": "No matches."
+  },
+  "historyRetry": {
+    "message": "Retry"
+  },
+  "historyRequestError": {
+    "message": "Could not complete the request."
+  },
+  "requestFailed": {
+    "message": "Request failed. Please retry."
+  },
+  "copyFailed": {
+    "message": "Could not copy. Please retry."
+  },
+  "panelNotForMe": {
+    "message": "Not for you. Still listening…"
+  },
+  "panelStarting": {
+    "message": "Starting…"
+  },
+  "panelStopping": {
+    "message": "Stopping…"
+  },
+  "panelNoTab": {
+    "message": "Open a meeting tab first."
+  },
+  "panelSourceCaptions": {
+    "message": "Source: meeting captions"
+  },
+  "panelSourceSpeech": {
+    "message": "Source: tab speech recognition"
+  },
+  "settingsSearchModels": {
+    "message": "Search models"
+  },
+  "settingsUnsaved": {
+    "message": "Unsaved changes"
+  },
+  "settingsInvalid": {
+    "message": "Check this field"
+  },
+  "settingsDiscard": {
+    "message": "Discard unsaved changes?"
+  },
+  "historyBackToList": {
+    "message": "Back to meeting list"
+  },
+  "historyOutsideFilter": {
+    "message": "The open meeting is outside the current search results."
+  },
+  "settingsTitle": {
+    "message": "Earpiece AI — Settings"
+  },
+  "settingsSubtitle": {
+    "message": "Provider, model and recognition options"
+  },
+  "settingsSaving": {
+    "message": "Saving…"
+  },
+  "settingsSave": {
+    "message": "Save settings"
+  },
+  "settingsTest": {
+    "message": "Test connection"
+  },
+  "settingsSaved": {
+    "message": "Saved ✓"
+  },
+  "settingsModelReplied": {
+    "message": "model replied"
+  },
+  "settingsProvider": {
+    "message": "AI Provider"
+  },
+  "settingsBaseUrl": {
+    "message": "Base URL"
+  },
+  "settingsApiKey": {
+    "message": "API Key"
+  },
+  "settingsKeyHint": {
+    "message": "Stored in chrome.storage.local on this machine only."
+  },
+  "settingsModel": {
+    "message": "Model"
+  },
+  "settingsFetch": {
+    "message": "Fetch"
+  },
+  "settingsLoadingModels": {
+    "message": "Loading models…"
+  },
+  "settingsMaxTokens": {
+    "message": "Max tokens"
+  },
+  "settingsTimeout": {
+    "message": "Timeout (ms)"
+  },
+  "settingsRecognition": {
+    "message": "Recognition & Conversation"
+  },
+  "settingsName": {
+    "message": "Your name"
+  },
+  "settingsNameHint": {
+    "message": "Helps recognize when you are addressed"
+  },
+  "settingsLanguage": {
+    "message": "STT language"
+  },
+  "settingsConfidence": {
+    "message": "Min confidence"
+  },
+  "settingsConfidenceHint": {
+    "message": "0 disables the noise gate"
+  },
+  "settingsThreshold": {
+    "message": "Target threshold"
+  },
+  "settingsThresholdHint": {
+    "message": "Lower = more suggestions"
+  },
+  "settingsOneOnOne": {
+    "message": "One-on-one call — every question is for you"
+  },
+  "settingsVietnamese": {
+    "message": "Show Vietnamese line in suggestions"
+  },
+  "settingsDebug": {
+    "message": "DEBUG — treat every voice as someone else"
+  },
+  "toggleTheme": {
+    "message": "Switch theme"
+  },
+  "panelTranslate": {
+    "message": "Translate into Vietnamese"
+  },
+  "panelMadeBy": {
+    "message": "Made with ❤️ by"
+  },
+  "settingsFree": {
+    "message": "FREE"
   }
 }

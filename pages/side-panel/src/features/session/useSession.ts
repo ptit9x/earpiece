@@ -1,7 +1,5 @@
-// Feature: live session state relayed from the background service worker.
-// Single place that owns chrome.runtime messaging for the panel.
-
-import { useEffect, useRef, useState } from 'react';
+import { t } from '@extension/i18n';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ScenarioInfo, Suggestion, Translation, Turn } from '../types';
 
 type SessionState = {
@@ -17,11 +15,14 @@ type SessionState = {
   turns: Turn[];
   translations: Record<string, Translation>;
   notice: string;
+  source: string;
+  interim: string;
+  busy: boolean;
+  autoSuggest: boolean;
 };
-
 const INITIAL: SessionState = {
   listening: false,
-  status: 'idle',
+  status: '',
   error: '',
   warning: '',
   debugMode: false,
@@ -32,150 +33,248 @@ const INITIAL: SessionState = {
   turns: [],
   translations: {},
   notice: '',
+  source: '',
+  interim: '',
+  busy: true,
+  autoSuggest: true,
 };
 
 export const useSession = () => {
   const [state, setState] = useState<SessionState>(INITIAL);
-  const patch = (p: Partial<SessionState>) => setState(s => ({ ...s, ...p }));
+  const operation = useRef(false);
+  const requestId = useRef(0);
+  const patch = useCallback((p: Partial<SessionState>) => setState(s => ({ ...s, ...p })), []);
+  const send = useCallback(async (message: Record<string, unknown>) => {
+    const result = await chrome.runtime.sendMessage(message);
+    if (!result?.ok) throw new Error(result?.error || t('requestFailed'));
+    return result;
+  }, []);
 
   useEffect(() => {
+    let disposed = false;
+    let revision = 0;
     const handleMessage = (msg: Record<string, unknown> | null) => {
       if (msg?.panel !== true) return;
+      revision++;
+      const id = typeof msg.requestId === 'number' ? msg.requestId : null;
+      if (id !== null) {
+        if (id < requestId.current) return;
+        requestId.current = id;
+      }
       switch (msg.type) {
         case 'status':
-          if (msg.status === 'error' && msg.detail) patch({ error: msg.detail as string });
-          else if (msg.status === 'listening') patch({ listening: true, status: 'Listening.', error: '' });
-          else if (msg.status === 'idle') patch({ listening: false, status: '', warning: '' });
+          if (msg.status === 'error') patch({ error: String(msg.detail || t('requestFailed')), thinking: false });
+          else if (msg.status === 'listening') patch({ listening: true, status: '', error: '' });
+          else if (msg.status === 'idle')
+            patch({ listening: false, status: '', warning: '', interim: '', thinking: false });
           break;
         case 'thinking':
-          patch({ thinking: true, suggestion: null });
+          patch({ thinking: true, suggestion: null, error: '' });
+          break;
+        case 'suggestion-finished':
+          patch({ thinking: false });
+          break;
+        case 'session-reset':
+          patch({
+            turns: [],
+            translations: {},
+            interim: '',
+            source: 'speech',
+            thinking: false,
+            suggestion: null,
+            notice: '',
+          });
+          break;
+        case 'dismiss':
+          patch({ thinking: false, suggestion: null, notice: '' });
           break;
         case 'suggestion':
           patch({ thinking: false, suggestion: msg.suggestion as Suggestion, notice: '' });
           break;
         case 'not-for-me':
-          patch({ thinking: false, suggestion: null, notice: 'Not for you. Still listening…' });
+          patch({ thinking: false, suggestion: null, notice: t('panelNotForMe') });
+          break;
+        case 'source':
+          patch({ source: String(msg.source || '') });
+          break;
+        case 'interim':
+          patch({ interim: String(msg.text || '') });
           break;
         case 'turn': {
-          const turnMsg = msg.turn as Turn;
+          const turn = msg.turn as Turn;
           setState(s => {
-            const idx = s.turns.findIndex(t => t.id === turnMsg.id);
-            const turns =
-              idx >= 0 ? s.turns.map((t, i) => (i === idx ? turnMsg : t)) : [...s.turns.slice(-11), turnMsg];
-            return { ...s, turns };
+            const previous = s.turns.find(item => item.id === turn.id);
+            const translations = { ...s.translations };
+            if (previous?.text !== turn.text) delete translations[turn.id];
+            return {
+              ...s,
+              interim: '',
+              translations,
+              turns: previous
+                ? s.turns.map(item => (item.id === turn.id ? turn : item))
+                : [...s.turns.slice(-11), turn],
+            };
           });
           break;
         }
         case 'translation':
-          setState(s => ({
-            ...s,
-            translations: {
-              ...s.translations,
-              [msg.turnId as string]: {
-                vi: msg.vi as string,
-                origin: msg.origin as string,
-                pending: msg.pending as boolean,
-                error: msg.error as string,
+          setState(s => {
+            if (s.turns.find(turn => turn.id === msg.turnId)?.text !== msg.origin) return s;
+            return {
+              ...s,
+              translations: {
+                ...s.translations,
+                [String(msg.turnId)]: {
+                  vi: String(msg.vi || ''),
+                  origin: String(msg.origin || ''),
+                  pending: Boolean(msg.pending),
+                  error: String(msg.error || ''),
+                },
               },
-            },
-          }));
+            };
+          });
           break;
         case 'warning':
-          patch({ warning: msg.warning as string });
+          patch({ warning: String(msg.warning || '') });
           break;
         case 'debug-mode':
-          patch({ debugMode: msg.on as boolean });
+          patch({ debugMode: Boolean(msg.on) });
           break;
+        case 'config-changed': {
+          const config = msg.config as Record<string, unknown>;
+          patch({
+            activeScenario: String(config.activeScenario || ''),
+            debugMode: Boolean(config.debugAllRemote),
+            autoSuggest: config.autoSuggest !== false,
+          });
+          break;
+        }
       }
     };
-
     chrome.runtime.onMessage.addListener(handleMessage);
-
-    chrome.runtime.sendMessage({ type: 'panel-ready', panel: true }).catch(() => {});
-    chrome.runtime
-      .sendMessage({ type: 'get-state' })
-      .then((res: Record<string, unknown> | undefined) => {
-        if (res?.ok && res.config) {
-          setState(s => ({
-            ...s,
-            listening: Boolean(res.listening),
-            error: (res.lastError as string) || '',
-            status: res.listening ? 'Listening.' : s.status,
-            debugMode: Boolean((res.config as Record<string, unknown>)?.debugAllRemote),
-            turns: (res.turns as Turn[]) ?? s.turns,
-          }));
-        }
+    const hydrate = async () => {
+      // An event received while fetching invalidates the entire snapshot. Retry
+      // instead of allowing older state to overwrite newer broadcasts.
+      for (let attempt = 0; attempt < 4 && !disposed; attempt++) {
+        const before = revision;
+        const res = await send({ type: 'get-state' });
+        if (disposed) return;
+        if (before !== revision) continue;
+        requestId.current = res.requestId ?? 0;
+        patch({
+          listening: Boolean(res.listening),
+          error: res.lastError || '',
+          debugMode: Boolean(res.config?.debugAllRemote),
+          activeScenario: res.config?.activeScenario || '',
+          autoSuggest: res.config?.autoSuggest !== false,
+          turns: res.turns ?? [],
+          suggestion: res.lastSuggestion ?? null,
+          thinking: Boolean(res.thinking),
+          source: res.source || '',
+          translations: res.translations ?? {},
+        });
+        break;
+      }
+    };
+    void hydrate()
+      .catch(error => {
+        if (!disposed) patch({ error: error.message });
       })
-      .catch(() => {});
-
-    chrome.runtime
-      .sendMessage({ type: 'list-scenarios' })
-      .then((res: Record<string, unknown> | undefined) => {
-        if (res?.ok && Array.isArray(res.scenarios)) {
-          patch({ scenarios: res.scenarios as ScenarioInfo[], activeScenario: res.active as string });
-        }
+      .finally(() => {
+        if (!disposed) patch({ busy: false });
+      });
+    void send({ type: 'list-scenarios' })
+      .then(res => {
+        if (!disposed) patch({ scenarios: res.scenarios });
       })
-      .catch(() => {});
-
-    return () => chrome.runtime.onMessage.removeListener(handleMessage);
-  }, []);
+      .catch(error => {
+        if (!disposed) patch({ error: error.message });
+      });
+    return () => {
+      disposed = true;
+      chrome.runtime.onMessage.removeListener(handleMessage);
+    };
+  }, [patch, send]);
 
   const toggleListening = async () => {
+    if (operation.current || state.busy) return;
+    operation.current = true;
+    patch({ busy: true, error: '', status: state.listening ? t('panelStopping') : t('panelStarting') });
     try {
       if (state.listening) {
-        await chrome.runtime.sendMessage({ type: 'stop' });
-        patch({ listening: false, status: '' });
+        await send({ type: 'stop' });
+        patch({ listening: false, thinking: false });
       } else {
-        const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
-        const tab = tabs[0];
-        if (!tab) {
-          patch({ error: 'No tab open.' });
-          return;
-        }
-        const res = await chrome.runtime.sendMessage({ type: 'start', tabId: tab.id });
-        if (!res?.ok) {
-          patch({ error: res?.error || 'Could not start.' });
-          return;
-        }
-        patch({ listening: true, status: 'Listening.', error: '' });
+        const origin = Number(new URLSearchParams(window.location.search).get('tabId'));
+        const [tab] = origin > 0 ? [{ id: origin }] : await chrome.tabs.query({ active: true, currentWindow: true });
+        if (!tab?.id) throw new Error(t('panelNoTab'));
+        await send({ type: 'start', tabId: tab.id });
+        patch({ listening: true });
       }
+    } catch (error) {
+      patch({ error: error instanceof Error ? error.message : String(error) });
+    } finally {
+      operation.current = false;
+      patch({ busy: false, status: '' });
+    }
+  };
+  const suggestTurn = async (id?: number) => {
+    if (state.thinking) return;
+    patch({ thinking: true, error: '' });
+    try {
+      await send({ type: 'force-suggest', ...(id === undefined ? {} : { turnId: id }) });
+    } catch (error) {
+      patch({ thinking: false, error: error instanceof Error ? error.message : String(error) });
+    }
+  };
+  const translateTurn = useCallback(
+    async (id: number) => {
+      try {
+        await send({ type: 'translate-turn', turnId: id });
+      } catch (error) {
+        patch({ error: error instanceof Error ? error.message : String(error) });
+      }
+    },
+    [send, patch],
+  );
+  const changeScenario = async (id: string) => {
+    try {
+      await send({ type: 'set-config', patch: { activeScenario: id } });
+      patch({ activeScenario: id });
     } catch (error) {
       patch({ error: error instanceof Error ? error.message : String(error) });
     }
   };
-
-  const answerLast = () => {
-    patch({ thinking: true, suggestion: null });
-    chrome.runtime.sendMessage({ type: 'force-suggest' }).catch(() => {});
+  const setAutoSuggest = async (on: boolean) => {
+    patch({ autoSuggest: on });
+    try {
+      await send({ type: 'set-config', patch: { autoSuggest: on } });
+    } catch (error) {
+      patch({ error: error instanceof Error ? error.message : String(error) });
+    }
   };
-
-  const suggestTurn = (id: string) => {
-    patch({ thinking: true, suggestion: null });
-    chrome.runtime.sendMessage({ type: 'force-suggest', turnId: id }).catch(() => {});
+  return {
+    ...state,
+    toggleListening,
+    answerLast: () => suggestTurn(),
+    suggestTurn,
+    translateTurn,
+    changeScenario,
+    setAutoSuggest,
   };
-
-  const translateTurn = (id: string) => {
-    chrome.runtime.sendMessage({ type: 'translate-turn', turnId: id }).catch(() => {});
-  };
-
-  const changeScenario = (id: string) => {
-    patch({ activeScenario: id });
-    chrome.runtime.sendMessage({ type: 'set-config', patch: { activeScenario: id } }).catch(() => {});
-  };
-
-  return { ...state, toggleListening, answerLast, suggestTurn, translateTurn, changeScenario };
 };
 
-/** Keeps a scroll pane pinned to the bottom while the user is already there. */
 export const useAutoScroll = <T extends HTMLElement>() => {
   const ref = useRef<T>(null);
-  const onContentGrows = () => {
+  const pinned = useRef(true);
+  const onScroll = () => {
     const pane = ref.current;
-    if (!pane) return;
-    const atBottom = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 60;
-    if (atBottom) pane.scrollTop = pane.scrollHeight;
+    if (pane) pinned.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 60;
   };
-  return { ref, onContentGrows };
+  const onContentGrows = useCallback(() => {
+    const pane = ref.current;
+    if (pane && pinned.current) pane.scrollTop = pane.scrollHeight;
+  }, []);
+  return { ref, onScroll, onContentGrows };
 };
-
 export type { SessionState };

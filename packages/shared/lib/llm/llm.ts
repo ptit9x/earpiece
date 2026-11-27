@@ -9,12 +9,21 @@ import {
   completeTextOpenAICompatible,
   DEFAULT_BASE_URL,
 } from './openai-compatible-client.js';
+import { suggestReplyGemini, completeTextGemini } from './gemini-client.js';
 import { TRANSLATE_SYSTEM, buildTranslateMessage, cleanTranslation } from './translate.js';
 import { ZHIPU_BASE_URL } from './config.js';
 
 export { DEFAULT_BASE_URL };
 
 export function suggestReply(cfg, call) {
+  if (cfg.provider === 'gemini') {
+    return suggestReplyGemini({
+      apiKey: cfg.apiKey,
+      model: cfg.model,
+      maxTokens: cfg.maxTokens,
+      ...call,
+    });
+  }
   if (cfg.provider === 'openai-compatible' || cfg.provider === 'zhipu') {
     return suggestReplyOpenAICompatible({
       apiKey: cfg.apiKey,
@@ -46,15 +55,19 @@ export async function translate(cfg, text, signal) {
     signal,
   };
 
-  const raw =
-    cfg.provider === 'openai-compatible' || cfg.provider === 'zhipu'
-      ? await completeTextOpenAICompatible({
-          apiKey: cfg.apiKey,
-          baseUrl: cfg.provider === 'zhipu' ? ZHIPU_BASE_URL : cfg.baseUrl,
-          disableThinking: cfg.disableThinking !== false,
-          ...args,
-        })
-      : await completeText({ apiKey: cfg.apiKey, ...args });
+  let raw;
+  if (cfg.provider === 'gemini') {
+    raw = await completeTextGemini({ apiKey: cfg.apiKey, ...args });
+  } else if (cfg.provider === 'openai-compatible' || cfg.provider === 'zhipu') {
+    raw = await completeTextOpenAICompatible({
+      apiKey: cfg.apiKey,
+      baseUrl: cfg.provider === 'zhipu' ? ZHIPU_BASE_URL : cfg.baseUrl,
+      disableThinking: cfg.disableThinking !== false,
+      ...args,
+    });
+  } else {
+    raw = await completeText({ apiKey: cfg.apiKey, ...args });
+  }
 
   return cleanTranslation(raw);
 }

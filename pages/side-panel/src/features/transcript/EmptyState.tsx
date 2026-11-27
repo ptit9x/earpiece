@@ -3,7 +3,7 @@ import { t } from '@extension/i18n';
 const BARS = [0.55, 0.85, 1, 0.7, 0.45, 0.8, 0.5, 0.65, 0.9, 0.4, 0.75, 0.6];
 
 const EmptyState = () => (
-  <div className="flex flex-1 flex-col items-center justify-center gap-5 px-8 pb-8 text-center">
+  <div id="ep-empty-state" className="flex flex-1 flex-col items-center justify-center gap-5 px-8 pb-8 text-center">
     <div className="flex h-16 items-center gap-1.5" aria-hidden>
       {BARS.map((h, i) => (
         <span

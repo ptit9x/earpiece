@@ -1,0 +1,245 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { runInNewContext } = require('node:vm');
+const { resolve } = require('node:path');
+
+const deferred = () => {
+  let resolvePromise;
+  let reject;
+  const promise = new Promise((resolve, fail) => {
+    resolvePromise = resolve;
+    reject = fail;
+  });
+  return { promise, resolve: resolvePromise, reject };
+};
+const setup = () => {
+  const emitted = [];
+  const timers = new Map();
+  let command;
+  let configWrites = 0;
+  const config = { provider: 'anthropic', apiKey: 'fixture', model: 'fixture-model', requestTimeoutMs: 1000 };
+  const context = {
+    console,
+    AbortController,
+    URL,
+    performance,
+    setTimeout(fn) {
+      const id = {};
+      timers.set(id, fn);
+      return id;
+    },
+    clearTimeout(id) {
+      timers.delete(id);
+    },
+    getConfig: async () => config,
+    setConfig: async patch => {
+      configWrites++;
+      return { ...config, ...patch };
+    },
+    validateConfig: () => null,
+    ConversationBuffer: class {
+      recent() {
+        return [];
+      }
+      transcriptText() {
+        return 'Fixture transcript';
+      }
+    },
+    ApiError: class extends Error {},
+    findScenario: () => ({}),
+    chrome: {
+      runtime: {
+        onConnect: { addListener() {} },
+        onMessage: { addListener() {} },
+        sendMessage: async msg => {
+          emitted.push(msg);
+          return { ok: true };
+        },
+      },
+      tabs: { onRemoved: { addListener() {} } },
+      commands: {
+        onCommand: {
+          addListener(fn) {
+            command = fn;
+          },
+        },
+      },
+    },
+  };
+  const source = readFileSync(resolve(__dirname, '../src/background/index.ts'), 'utf8')
+    .replace(/import 'webextension-polyfill';/, '')
+    .replace(/import \{[\s\S]*?\} from '@extension\/shared';/, '');
+  runInNewContext(
+    `${source}\nglobalThis.api = { state, handleMessage, runLifecycle, requestSuggestion, forceSuggest, testConnection, translateTurn, invalidateTranslation };`,
+    context,
+  );
+  return { ...context.api, context, emitted, timers, command: name => command(name), writes: () => configWrites };
+};
+const args = { cfg: { requestTimeoutMs: 1000 }, text: 'Fixture question?', detection: {}, forced: true };
+
+test('capture lifecycle rejects duplicate starts/stops without invoking them', async () => {
+  const env = setup();
+  const pending = deferred();
+  let calls = 0;
+  const first = env.runLifecycle(() => {
+    calls++;
+    return pending.promise;
+  });
+  assert.throws(
+    () =>
+      env.runLifecycle(() => {
+        calls++;
+      }),
+    /in progress/,
+  );
+  assert.equal(calls, 1);
+  pending.resolve({ listening: true });
+  await first;
+  await env.runLifecycle(async () => {
+    calls++;
+  });
+  assert.equal(calls, 2);
+});
+
+test('suggestion completion is emitted on provider errors and invalid responses', async () => {
+  const env = setup();
+  env.context.suggestReply = async () => {
+    throw new Error('Fixture failure');
+  };
+  await env.requestSuggestion(args);
+  assert.equal(env.state.inflight, null);
+  assert.equal(env.emitted.at(-1).type, 'suggestion-finished');
+  assert.match(env.emitted.find(msg => msg.status === 'error').detail, /Fixture failure/);
+  env.context.suggestReply = async () => ({ degraded: true });
+  await env.requestSuggestion(args);
+  assert.equal(env.emitted.at(-1).type, 'suggestion-finished');
+});
+
+test('new request and dismiss invalidate late provider responses', async () => {
+  const env = setup();
+  const older = deferred();
+  env.context.suggestReply = () => older.promise;
+  const first = env.requestSuggestion(args);
+  env.context.suggestReply = async () => ({ for_me: true, options: [{ en: 'Newest' }] });
+  await env.requestSuggestion(args);
+  older.resolve({ for_me: true, options: [{ en: 'Stale' }] });
+  await first;
+  assert.deepEqual(
+    env.emitted.filter(msg => msg.type === 'suggestion').map(msg => msg.suggestion.options[0].en),
+    ['Newest'],
+  );
+  const pending = deferred();
+  env.context.suggestReply = () => pending.promise;
+  const request = env.requestSuggestion(args);
+  await env.command('dismiss-suggestion');
+  pending.resolve({ for_me: true, options: [{ en: 'Dismissed' }] });
+  await request;
+  assert.equal(env.state.lastSuggestion, null);
+  assert.equal(env.emitted.filter(msg => msg.type === 'suggestion').length, 1);
+});
+
+test('timeout ends thinking; empty transcript reports an error', async () => {
+  const env = setup();
+  env.context.suggestReply = (_config, { signal }) =>
+    new Promise((_, reject) => {
+      signal.addEventListener('abort', () => {
+        const error = new Error('Aborted');
+        error.name = 'AbortError';
+        reject(error);
+      });
+    });
+  const pending = env.requestSuggestion(args);
+  [...env.timers.values()][0]();
+  await pending;
+  assert.equal(env.emitted.at(-1).type, 'suggestion-finished');
+  env.state.buffer.lastRemote = () => null;
+  await env.forceSuggest({});
+  assert.match(env.emitted.at(-1).detail, /Nothing heard/);
+});
+
+test('snapshot restores suggestion/source/translations and draft test does not save', async () => {
+  const env = setup();
+  env.state.lastSuggestion = { options: [{ en: 'Restored' }] };
+  env.state.source = 'captions';
+  env.state.translations.set(1, { vi: 'Bản dịch', origin: 'Fixture' });
+  const snapshot = await env.handleMessage({ type: 'get-state' });
+  assert.equal(snapshot.lastSuggestion, env.state.lastSuggestion);
+  assert.equal(snapshot.source, 'captions');
+  assert.equal(snapshot.translations[1].vi, 'Bản dịch');
+  let received;
+  env.context.suggestReply = async cfg => {
+    received = cfg;
+    return { for_me: true, options: [], intent: 'test' };
+  };
+  await env.testConnection({ model: 'draft-model' });
+  assert.equal(received.model, 'draft-model');
+  assert.equal(env.writes(), 0);
+});
+
+test('translations deduplicate and discard replies for changed turns', async () => {
+  const env = setup();
+  const turn = { id: 1, text: 'Original' };
+  env.state.buffer.byId = () => turn;
+  const pending = deferred();
+  let calls = 0;
+  env.context.translate = () => {
+    calls++;
+    return pending.promise;
+  };
+  const first = env.translateTurn(1);
+  await Promise.resolve();
+  await env.translateTurn(1);
+  assert.equal(calls, 1);
+  turn.text = 'Updated';
+  env.invalidateTranslation(1);
+  pending.resolve('Stale translation');
+  await first;
+  assert.equal(env.state.translations.size, 0);
+  assert.equal(
+    env.emitted.some(msg => msg.vi),
+    false,
+  );
+});
+
+test('history list sends searchable metadata and detail is loaded separately', async () => {
+  const env = setup();
+  const meeting = {
+    id: 'fixture',
+    title: 'Planning',
+    turns: [{ text: 'Unique transcript phrase' }],
+    chat: [{ text: 'Private chat' }],
+  };
+  env.context.listMeetings = async () => [meeting];
+  env.context.getMeeting = async () => meeting;
+  const list = await env.handleMessage({ type: 'history-list', search: 'unique transcript' });
+  assert.equal(list.meetings.length, 1);
+  assert.equal(list.meetings[0].turnCount, 1);
+  assert.equal('turns' in list.meetings[0], false);
+  assert.equal('chat' in list.meetings[0], false);
+  assert.equal((await env.handleMessage({ type: 'history-get', id: 'fixture' })).meeting, meeting);
+});
+
+test('capture stream is requested before config reads and a failed start releases the lifecycle', async () => {
+  const env = setup();
+  const stream = deferred();
+  const calls = [];
+  env.context.chrome.tabCapture = {
+    getMediaStreamId: () => {
+      calls.push('capture');
+      return stream.promise;
+    },
+  };
+  env.context.getConfig = async () => {
+    calls.push('config');
+    return {};
+  };
+  env.context.chrome.tabs.get = async () => ({ url: 'https://example.com' });
+  const start = env.handleMessage({ type: 'start', tabId: 1 });
+  assert.deepEqual(calls, ['capture']);
+  await assert.rejects(env.handleMessage({ type: 'start', tabId: 1 }), /in progress/);
+  stream.resolve('fixture-stream');
+  await assert.rejects(start, /meeting tab/);
+  assert.deepEqual(calls, ['capture', 'config']);
+  assert.equal(env.state.lifecycle, null);
+});

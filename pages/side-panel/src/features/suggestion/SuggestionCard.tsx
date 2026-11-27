@@ -6,10 +6,11 @@ type Props = {
   suggestion: Suggestion | null;
   thinking: boolean;
   message: string;
-  onCopy: (text: string) => void;
+  onCopy: (text: string) => Promise<void>;
 };
 
 const SuggestionCard = ({ suggestion, thinking, message, onCopy }: Props) => {
+  const [copyError, setCopyError] = useState('');
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
 
   useEffect(() => {
@@ -20,7 +21,11 @@ const SuggestionCard = ({ suggestion, thinking, message, onCopy }: Props) => {
 
   if (thinking) {
     return (
-      <section className="border-ep-border bg-ep-surface shadow-ep mx-4 mb-2 flex-none rounded-xl border p-4">
+      <section
+        id="ep-suggestion"
+        role="status"
+        aria-busy={thinking}
+        className="border-ep-border bg-ep-surface shadow-ep mx-4 mb-2 max-h-[45vh] flex-none overflow-y-auto rounded-xl border p-4 [overflow-wrap:anywhere]">
         <div className="flex items-center gap-2">
           <span className="flex gap-1">
             {[0, 1, 2].map(i => (
@@ -41,6 +46,8 @@ const SuggestionCard = ({ suggestion, thinking, message, onCopy }: Props) => {
     );
   }
 
+  if (!suggestion && !message) return null;
+
   if (!suggestion) {
     return (
       <section className="border-ep-border bg-ep-surface shadow-ep mx-4 mb-2 flex-none rounded-xl border p-4 text-center">
@@ -50,7 +57,9 @@ const SuggestionCard = ({ suggestion, thinking, message, onCopy }: Props) => {
   }
 
   return (
-    <section className="animate-slide-up ep-pulse-once border-ep-border-strong bg-ep-surface shadow-ep mx-4 mb-2 flex-none rounded-xl border p-4">
+    <section
+      id="ep-suggestion"
+      className="animate-slide-up ep-pulse-once border-ep-border-strong bg-ep-surface shadow-ep mx-4 mb-2 max-h-[45vh] flex-none overflow-y-auto rounded-xl border p-4 [overflow-wrap:anywhere]">
       {suggestion.heard && (
         <div className="mb-2.5">
           <div className="text-ep-faint mb-0.5 text-[9px] font-bold uppercase tracking-[0.14em]">{t('panelHeard')}</div>
@@ -69,11 +78,16 @@ const SuggestionCard = ({ suggestion, thinking, message, onCopy }: Props) => {
           const copied = copiedIdx === i;
           return (
             <button
-              key={i}
+              key={`${suggestion.ts}-${i}`}
               type="button"
-              onClick={() => {
-                onCopy(opt.en);
-                setCopiedIdx(i);
+              onClick={async () => {
+                try {
+                  await onCopy(opt.en);
+                  setCopiedIdx(i);
+                  setCopyError('');
+                } catch {
+                  setCopyError(t('copyFailed'));
+                }
               }}
               title={t('panelCopyOpt')}
               className={
@@ -96,6 +110,7 @@ const SuggestionCard = ({ suggestion, thinking, message, onCopy }: Props) => {
         })}
       </div>
 
+      {copyError && <p role="alert">{copyError}</p>}
       {typeof suggestion.latencyMs === 'number' && suggestion.latencyMs > 0 && (
         <div className="text-ep-faint mt-2.5 text-right font-mono text-[10px]">
           ⚡ {(suggestion.latencyMs / 1000).toFixed(1)}s

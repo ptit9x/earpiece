@@ -28,14 +28,22 @@ Requires **Google Chrome 135 or newer** for speech recognition from captured tab
 - ✅ AI answer suggestions via **✨ Answer that** button (bring your own OpenAI-compatible API key)
 - ✅ Audio waveform animation while waiting for speech
 - ✅ Manifest locked to meeting platforms only (no `<all_urls>`)
-- 🔜 Session history + recap
+- ✅ Local meeting library with searchable transcripts, AI meeting notes/chat, and CSV/Markdown export
 - 🔜 Draggable in-page panel, Alt+I toggle, per-site position memory
+
+## Meeting library
+
+Open **History** from the side panel or **Meeting library** from Settings. Each listening session saves recognized transcript turns locally, independently of the rolling AI context buffer. Select a meeting to search/read its transcript, generate notes, ask follow-up questions, or export CSV/Markdown containing both transcript and AI chat. Older calls from before this feature cannot be recovered.
+
+AI notes and chat use the provider/model configured in Settings. Clicking Send or Generate meeting notes sends that meeting's transcript and recent chat to the configured provider. Storage and export work without an AI key. Very long meetings may exceed a provider's context limit; the app reports an error rather than silently dropping transcript content.
+
+Only recognized transcript text is archived: tab speech captures remote audio, while Google Meet captions can include your own speech and speaker names. This is not a full audio recording or offline transcription engine. Local extension storage is limited; export backups and delete old meetings when needed. Active meetings must be stopped before deletion.
 
 ## Privacy
 
 - Audio is processed by Chrome's built-in speech engine (Web Speech API sends audio to Google's speech servers — see [Chrome docs](https://developer.chrome.com/docs/web-platform/speech-api)).
-- Transcripts and questions are sent **only** to the API endpoint you configure (default `api.openai.com`). No telemetry, no third-party analytics.
-- Session transcripts live in `chrome.storage.session` and are cleared when the browser closes. Settings (including your API key) stay in `chrome.storage.local` on your machine.
+- Transcripts and questions are sent **only** to the API endpoint you configure (Anthropic by default). No telemetry, no third-party analytics.
+- Recognized transcripts and AI chats are saved in `chrome.storage.local` in this browser profile, along with settings. No audio files are saved. History persists across browser restarts until you delete it or uninstall the extension.
 
 ## Ethics
 
