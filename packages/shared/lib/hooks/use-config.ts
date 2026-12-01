@@ -7,6 +7,7 @@ export type EarpieceConfig = {
   userName: string;
   userAliases: string[];
   provider: string;
+  zhipuApiMode?: 'standard' | 'coding';
   baseUrl: string;
   apiKey: string;
   model: string;

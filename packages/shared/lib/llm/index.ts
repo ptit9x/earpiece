@@ -11,3 +11,5 @@ export * from './scenarios.js';
 export * from './llm.js';
 export { ApiError } from './claude-client.js';
 export { GEMINI_MODELS, GEMINI_DEFAULT_MODEL } from './gemini-client.js';
+
+export * from './caption-tracker.js';

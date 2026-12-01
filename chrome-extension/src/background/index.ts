@@ -10,8 +10,13 @@ import {
   listMeetings,
   getMeeting,
   deleteMeeting,
-  appendMeetingChat,
-  askMeeting,
+  startMeetingJob,
+  getMeetingJob,
+  claimMeetingJob,
+  updateMeetingJob,
+  finishMeetingJob,
+  cancelMeetingJob,
+  removeMeetingJob,
   setConfig,
   nameVariants,
   ConversationBuffer,
@@ -21,7 +26,8 @@ import {
   MAX_EVALUATE_DEFERRALS,
   repairTranscript,
   gate,
-  captionDelta,
+  CaptionTracker,
+  isCaptionControlText,
   normalizeSpeaker,
   findScenario,
   allScenarios,
@@ -118,7 +124,7 @@ const state = {
 // ---------------------------------------------------------------- ports
 
 chrome.runtime.onConnect.addListener(port => {
-  // Open ports keep the service worker from being torn down mid-meeting.
+  // Track connected panels for broadcasts; an idle port does not keep MV3 alive.
   state.ports.add(port);
   port.onDisconnect.addListener(() => state.ports.delete(port));
 });
@@ -150,23 +156,32 @@ async function handleMessage(msg, sender) {
       };
 
     case 'history-get':
-      return { meeting: await getMeeting(msg.id) };
+      return { meeting: await getMeeting(msg.id), job: await getMeetingJob(msg.id) };
 
     case 'history-delete':
       if (msg.id === state.meetingId) throw new Error('Stop listening before deleting this meeting.');
+      await cancelMeetingJob(msg.id);
       await deleteMeeting(msg.id);
+      await removeMeetingJob(msg.id);
       return {};
 
-    case 'history-chat': {
-      const meeting = await getMeeting(msg.id);
-      const question = String(msg.question || '').trim();
-      const answer = await askMeeting(meeting, question, await getConfig());
-      const updated = await appendMeetingChat(msg.id, [
-        { role: 'user', text: question, ts: Date.now() },
-        { role: 'assistant', text: answer, ts: Date.now() },
-      ]);
-      return { meeting: updated };
+    case 'history-chat':
+      return { job: await startMeetingJob(msg.id, String(msg.question || '')) };
+
+    case 'history-job-claim':
+      return claimMeetingJob(msg.id, msg.runId, sender?.tab?.id);
+
+    case 'history-job-progress':
+      return { job: await updateMeetingJob(msg.id, msg.runId, sender?.tab?.id, msg.progress) };
+
+    case 'history-job-finish': {
+      const job = await finishMeetingJob(msg.id, msg.runId, sender?.tab?.id, msg.answer, msg.error);
+      if (sender?.tab?.id !== undefined) chrome.tabs.remove(sender.tab.id).catch(() => {});
+      return { job };
     }
+
+    case 'history-job-cancel':
+      return { job: await cancelMeetingJob(msg.id) };
 
     case 'get-state':
       return {
@@ -502,36 +517,19 @@ chrome.commands.onCommand.addListener(async command => {
 
 // ---------------------------------------------------------------- captions
 
-// Captions are rewritten in place as someone keeps talking, so only what is
-// genuinely new since the last update reaches the transcript.
-const captionState = new Map(); // speaker -> last full text seen
+// Caption block snapshots replace prior versions; rolling windows retain
+// earlier spoken words without appending recognition revisions.
+const captionState = new CaptionTracker();
 
-async function onCaption({ name, text, ts }) {
-  if (!state.listening) return;
-
+async function onCaption({ name, text, ts, blockId }) {
+  if (!state.listening || isCaptionControlText(text) || !String(text || '').trim()) return;
   const speaker = normalizeSpeaker(name);
-  const prev = captionState.get(speaker) || '';
-  const { delta, revised } = captionDelta(prev, text);
-  captionState.set(speaker, text);
-  if (!delta) return;
-
+  const timestamp = ts || Date.now();
+  // Legacy senders have no block ID; keep a per-speaker fallback until reload.
+  const key = `${speaker}:${blockId || 'legacy'}`;
+  const fullText = captionState.update(key, text, timestamp);
   noteCaptionActivity();
-
-  // A revision means the recogniser changed its mind about words already in
-  // the buffer. Appending both would put a sentence and its contradiction in
-  // the model's context, so the turn is rewritten instead.
-  if (revised) {
-    const last = state.buffer.lastTurn();
-    if (last && last.speaker === speaker) {
-      last.text = `${last.text} ${delta}`.replace(/\s+/g, ' ');
-      last.parts[last.parts.length - 1] = delta;
-      persistTurn(last);
-      broadcast({ type: 'turn', turn: last });
-      return;
-    }
-  }
-
-  onTranscript({ text: delta, confidence: 1, ts: ts || Date.now(), durationMs: 0, speaker });
+  onTranscript({ text: fullText, confidence: 1, ts: timestamp, durationMs: 0, speaker, captionBlockId: key });
 }
 
 function onCaptionStatus(available) {
@@ -609,13 +607,14 @@ function labelSpeaker(ts, durationMs) {
 
 // ---------------------------------------------------------------- pipeline
 
-function onTranscript({ text, confidence, ts, durationMs, speaker: knownSpeaker }) {
+function onTranscript({ text, confidence, ts, durationMs, speaker: knownSpeaker, captionBlockId }) {
   if (!state.listening) return;
 
   // Drop room noise before it becomes a turn. Left in, it pollutes the
   // context sent to the model and the transcript you read, and occasionally
   // scores high enough to trigger a suggestion for nothing.
-  const verdict = gate(text, confidence, state.noise);
+  // Caption updates may contain only one word; archiving must never gate them.
+  const verdict = captionBlockId ? { keep: true } : gate(text, confidence, state.noise);
   if (!verdict.keep) {
     state.droppedCount++;
     broadcast({
@@ -635,22 +634,27 @@ function onTranscript({ text, confidence, ts, durationMs, speaker: knownSpeaker 
   text = repaired.text;
   // Captions say who spoke. Nothing to infer, and nothing to get wrong.
   const speaker = knownSpeaker || labelSpeaker(ts, durationMs);
-  const before = state.buffer.byId(state.buffer.lastTurn()?.id);
-  const wasLength = before?.text?.length ?? -1;
-  const turn = state.buffer.append({
-    speaker,
-    text,
-    ts,
-    durationMs,
-    mergePolicy: state.mergePolicy,
-  });
+  const turn = captionBlockId
+    ? state.buffer.upsertCaption({ blockId: captionBlockId, speaker, text, ts })
+    : state.buffer.append({
+        speaker,
+        text,
+        ts,
+        durationMs,
+        // Caption deltas have no audio duration; DOM update delays are not silence.
+        mergePolicy: knownSpeaker ? 'continuous' : state.mergePolicy,
+        mergeWindowMs: knownSpeaker ? 3500 : 1500,
+      });
   if (!turn) return;
   // Merging rewrites the turn in place; a translation of the old half no
   // longer describes it.
-  if (turn.text.length !== wasLength) invalidateTranslation(turn.id);
+  // Equal-length revisions can change meaning too.
+  invalidateTranslation(turn.id);
 
   persistTurn(turn);
   broadcast({ type: 'turn', turn });
+  // Filtering can suppress AI evaluation, never transcript persistence.
+  if (captionBlockId && !gate(turn.text, confidence, state.noise).keep) return;
 
   // Wait for the speaker to actually finish. Another final result inside the
   // settle window means the sentence is still going.

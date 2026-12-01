@@ -11,7 +11,7 @@ import {
 } from './openai-compatible-client.js';
 import { suggestReplyGemini, completeTextGemini } from './gemini-client.js';
 import { TRANSLATE_SYSTEM, buildTranslateMessage, cleanTranslation } from './translate.js';
-import { ZHIPU_BASE_URL } from './config.js';
+import { providerBaseUrl } from './config.js';
 
 export { DEFAULT_BASE_URL };
 
@@ -27,7 +27,7 @@ export function suggestReply(cfg, call) {
   if (cfg.provider === 'openai-compatible' || cfg.provider === 'zhipu') {
     return suggestReplyOpenAICompatible({
       apiKey: cfg.apiKey,
-      baseUrl: cfg.provider === 'zhipu' ? ZHIPU_BASE_URL : cfg.baseUrl,
+      baseUrl: providerBaseUrl(cfg),
       model: cfg.model,
       maxTokens: cfg.maxTokens,
       disableThinking: cfg.disableThinking !== false,
@@ -61,7 +61,7 @@ export async function translate(cfg, text, signal) {
   } else if (cfg.provider === 'openai-compatible' || cfg.provider === 'zhipu') {
     raw = await completeTextOpenAICompatible({
       apiKey: cfg.apiKey,
-      baseUrl: cfg.provider === 'zhipu' ? ZHIPU_BASE_URL : cfg.baseUrl,
+      baseUrl: providerBaseUrl(cfg),
       disableThinking: cfg.disableThinking !== false,
       ...args,
     });

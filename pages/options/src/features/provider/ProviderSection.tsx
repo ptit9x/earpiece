@@ -73,6 +73,22 @@ const ProviderSection = ({ config, patch, models, modelsLoading, modelsError, on
           </Select>
         </Field>
 
+        {isZhipu && (
+          <Field label={t('settingsZaiApiMode')} hint={t('settingsZaiApiHint')}>
+            <Select
+              value={config.zhipuApiMode ?? 'standard'}
+              onChange={event => patch({ zhipuApiMode: event.target.value as 'standard' | 'coding' })}>
+              <option value="standard">{t('settingsZaiStandard')}</option>
+              <option value="coding">{t('settingsZaiCoding')}</option>
+            </Select>
+            {config.zhipuApiMode === 'coding' && (
+              <p role="status" className="mt-2 text-sm text-[var(--ep-danger)]">
+                {t('settingsZaiCodingWarning')}
+              </p>
+            )}
+          </Field>
+        )}
+
         {isCompat && (
           <Field error={fieldError('baseUrl')} label={t('settingsBaseUrl')}>
             <Input

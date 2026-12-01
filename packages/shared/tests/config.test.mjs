@@ -57,3 +57,23 @@ test('model catalog retains zero prices and supports more than 100 models', asyn
     globalThis.fetch = previous;
   }
 });
+
+test('Z.ai standard defaults preserve existing Coding Plan configurations until explicitly changed', async () => {
+  const { getConfig, providerBaseUrl, ZHIPU_BASE_URL, ZHIPU_CODING_BASE_URL } = await import(
+    '../dist/lib/llm/config.js'
+  );
+  const original = globalThis.chrome;
+  let stored = { provider: 'zhipu', apiKey: 'test-only', maxTokens: 420 };
+  globalThis.chrome = { storage: { local: { get: async () => ({ ...stored }) } } };
+  try {
+    assert.equal(providerBaseUrl(await getConfig()), ZHIPU_CODING_BASE_URL);
+    stored.zhipuApiMode = 'standard';
+    assert.equal(providerBaseUrl(await getConfig()), ZHIPU_BASE_URL);
+    assert.equal((await getConfig()).apiKey, 'test-only');
+    stored = { maxTokens: 420 };
+    assert.equal((await getConfig()).zhipuApiMode, 'standard');
+    assert.equal(validateConfig({ zhipuApiMode: 'invalid' }), 'zhipuApiMode');
+  } finally {
+    globalThis.chrome = original;
+  }
+});

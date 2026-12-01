@@ -149,6 +149,8 @@ export async function completeTextGemini({ apiKey, model, maxTokens, system, use
   }
 
   const json = await res.json();
+  if (json?.candidates?.[0]?.finishReason === 'MAX_TOKENS')
+    throw new ApiError('The model cut off its answer. Try a model with a larger output budget.', { status: 0 });
   return extractText(json);
 }
 

@@ -1,4 +1,5 @@
 import '@src/index.css';
+import AnalysisWorker from './features/history/AnalysisWorker';
 import History from './features/history/History';
 import { createExtensionQueryClient, withErrorBoundary, withSuspense } from '@extension/shared';
 import { ErrorDisplay, LoadingSpinner } from '@extension/ui';
@@ -25,6 +26,7 @@ const subscribeRoute = (listener: () => void) => {
 
 const ExtensionPage = () => {
   const route = useSyncExternalStore(subscribeRoute, () => window.location.hash);
+  if (route.startsWith('#history-worker/')) return <AnalysisWorker />;
   return route === '#history' ? <History /> : <Options />;
 };
 

@@ -146,6 +146,8 @@ export async function completeText({ apiKey, model, maxTokens, system, user, sig
   }
 
   const json = await res.json();
+  if (json?.stop_reason === 'max_tokens')
+    throw new ApiError('The model cut off its answer. Try a model with a larger output budget.', { status: 0 });
   return (json?.content || [])
     .filter(b => b.type === 'text')
     .map(b => b.text)

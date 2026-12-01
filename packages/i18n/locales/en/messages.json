@@ -158,7 +158,7 @@
     "message": "Ask AI about this meeting"
   },
   "historyAiNotice": {
-    "message": "Questions send this transcript and recent chat to your configured AI provider."
+    "message": "Questions send this transcript and recent chat to your configured AI provider. Long meetings require multiple API calls and may cost more."
   },
   "historyChatEmpty": {
     "message": "Generate meeting notes or ask about decisions, tasks, and next steps."
@@ -336,5 +336,35 @@
   },
   "settingsFree": {
     "message": "FREE"
+  },
+  "settingsZaiApiMode": {
+    "message": "Z.ai API access"
+  },
+  "settingsZaiApiHint": {
+    "message": "Use matching API credentials for the selected endpoint. Changing this may change billing."
+  },
+  "settingsZaiStandard": {
+    "message": "Standard API (usage-based)"
+  },
+  "settingsZaiCoding": {
+    "message": "Coding Plan (restricted)"
+  },
+  "settingsZaiCodingWarning": {
+    "message": "Your existing Coding Plan endpoint is preserved. Coding Plan is restricted to supported tools; use the standard API and matching key unless Earpiece use is explicitly authorized."
+  },
+  "historyWorkerTitle": {
+    "message": "Meeting analysis in progress"
+  },
+  "historyWorkerHint": {
+    "message": "Analysis continues in a separate tab. Keep the processing tab open; you can close History."
+  },
+  "historyJobProgress": {
+    "message": "Completed steps:"
+  },
+  "historyCancelAnalysis": {
+    "message": "Cancel analysis"
+  },
+  "historyJobCanceled": {
+    "message": "Analysis canceled. No new answer was saved."
   }
 }

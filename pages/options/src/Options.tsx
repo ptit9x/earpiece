@@ -11,7 +11,7 @@ import {
   withErrorBoundary,
   withSuspense,
 } from '@extension/shared';
-import { ZHIPU_BASE_URL } from '@extension/shared/lib/llm/config';
+import { providerBaseUrl } from '@extension/shared/lib/llm/config';
 import { exampleThemeStorage } from '@extension/storage';
 import { Button, ErrorDisplay, LoadingSpinner, Header } from '@extension/ui';
 import { useEffect, useRef, useState } from 'react';
@@ -40,7 +40,7 @@ const Options = () => {
   const resetTest = test.reset;
 
   // Models: cached per baseUrl for 6h — switching providers or URLs refetches automatically
-  const modelsBaseUrl = draft?.provider === 'zhipu' ? ZHIPU_BASE_URL : (draft?.baseUrl ?? '');
+  const modelsBaseUrl = draft ? providerBaseUrl(draft) : '';
   const modelsEnabled = draft?.provider === 'openai-compatible' || draft?.provider === 'zhipu';
   const {
     data: models,

@@ -20,6 +20,13 @@ export function normalizeCaption(text) {
     .trim();
 }
 
+// Meet's scroll control can be included in textContent alongside captions.
+export function isCaptionControlText(text) {
+  return /^arrow_downward\s*(?:Chuyển xuống dưới cùng|Jump to bottom|Scroll to bottom)[.!]?\s*(?:&#x20;)?\s*$/i.test(
+    normalizeCaption(text),
+  );
+}
+
 // Meet shows the local user as "You"; everyone else by name.
 export function normalizeSpeaker(name) {
   const clean = normalizeCaption(name);
@@ -47,6 +54,16 @@ export function captionDelta(prev, next) {
   // The common case: the block grew.
   if (b.startsWith(a)) {
     return { delta: b.slice(a.length).trim(), revised: false };
+  }
+
+  // Meet drops old words when its caption window scrolls. Preserve only
+  // the new suffix instead of replaying the overlapping words.
+  const oldWords = a.split(' ');
+  const newWords = b.split(' ');
+  for (let count = Math.min(oldWords.length, newWords.length); count >= 2; count--) {
+    if (oldWords.slice(-count).join(' ') === newWords.slice(0, count).join(' ')) {
+      return { delta: newWords.slice(count).join(' '), revised: false };
+    }
   }
 
   // The recogniser rewrote what it had. Fall back to the longest shared

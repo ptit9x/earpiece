@@ -6,3 +6,5 @@ export * from './lib/llm/index.js';
 export * from './const.js';
 export * from './lib/config-validation.js';
 export * from './lib/meeting-history.js';
+
+export * from './lib/meeting-jobs.js';

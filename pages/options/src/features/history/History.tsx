@@ -1,35 +1,18 @@
+import MarkdownMessage from './MarkdownMessage';
 import { t } from '@extension/i18n';
 import { exportMeetingCsv, exportMeetingMarkdown, useStorage } from '@extension/shared';
 import { exampleThemeStorage } from '@extension/storage';
 import { Button } from '@extension/ui';
-import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
-import type { Meeting } from '@extension/shared';
+import type { Meeting, MeetingJob } from '@extension/shared';
 
 type MeetingSummary = Omit<Meeting, 'turns' | 'chat'> & { turnCount: number };
 
 const request = async (type: string, payload: Record<string, unknown> = {}) => {
   const response = await chrome.runtime.sendMessage({ type, ...payload });
   if (!response?.ok) throw new Error(response?.error || t('historyRequestError'));
-  return response as { meetings: MeetingSummary[]; activeId: string | null; meeting: Meeting };
-};
-
-// Keep the service worker alive while a long-running AI operation is in
-// progress.  Without an open port the MV3 worker can be terminated after
-// 30s of inactivity, silently killing the in-flight fetch.
-const withKeepAlive = async <T,>(fn: () => Promise<T>): Promise<T> => {
-  let port: chrome.runtime.Port | null = null;
-  try {
-    port = chrome.runtime.connect({ name: 'history-keepalive' });
-  } catch {
-    // Service worker might not be running yet; the sendMessage inside fn
-    // will wake it, so a missing port is not fatal.
-  }
-  try {
-    return await fn();
-  } finally {
-    port?.disconnect();
-  }
+  return response as { meetings: MeetingSummary[]; activeId: string | null; meeting: Meeting; job: MeetingJob | null };
 };
 
 const download = (meeting: Meeting, format: 'csv' | 'md') => {
@@ -47,12 +30,14 @@ const download = (meeting: Meeting, format: 'csv' | 'md') => {
 const MeetingDetail = ({
   meeting,
   active,
+  job,
   question,
   setQuestion,
   onDeleted,
 }: {
   meeting: Meeting;
   active: boolean;
+  job: MeetingJob | null;
   question: string;
   setQuestion: (value: string) => void;
   onDeleted: () => void;
@@ -61,27 +46,29 @@ const MeetingDetail = ({
   const chatEndRef = useRef<HTMLDivElement>(null);
   const client = useQueryClient();
   const refresh = () => client.invalidateQueries({ queryKey: ['meeting-history'] });
-  const chatStates = useMutationState({
-    filters: { mutationKey: ['meeting-chat', meeting.id] },
-    select: mutation => ({
-      status: mutation.state.status,
-      question: mutation.state.variables as string,
-      error: mutation.state.error,
-    }),
-  });
-  const lastChat = chatStates.at(-1);
-  const chatPending = chatStates.some(item => item.status === 'pending');
-  const chatError = lastChat?.error;
+  const refreshDetail = () => client.invalidateQueries({ queryKey: ['meeting-detail', meeting.id] });
+  const jobPending = job?.status === 'queued' || job?.status === 'running';
   const chat = useMutation({
     mutationKey: ['meeting-chat', meeting.id],
-    mutationFn: (text: string) => withKeepAlive(() => request('history-chat', { id: meeting.id, question: text })),
+    mutationFn: (text: string) => request('history-chat', { id: meeting.id, question: text }),
     onSuccess: async result => {
-      await client.cancelQueries({ queryKey: ['meeting-detail', meeting.id] });
       setQuestion('');
-      client.setQueryData(['meeting-detail', meeting.id], result);
+      client.setQueryData(['meeting-detail', meeting.id], { meeting, job: result.job });
+      await refreshDetail();
       void refresh();
     },
   });
+  const cancel = useMutation({
+    mutationFn: () => request('history-job-cancel', { id: meeting.id }),
+    onSuccess: () => refreshDetail(),
+  });
+  const chatPending = chat.isPending || jobPending;
+  const chatError =
+    chat.error ||
+    cancel.error ||
+    (job?.status === 'failed' || job?.status === 'interrupted'
+      ? new Error(job.error || t('historyRequestError'))
+      : null);
   const remove = useMutation({
     mutationFn: () => request('history-delete', { id: meeting.id }),
     onSuccess: async () => {
@@ -182,8 +169,31 @@ const MeetingDetail = ({
                 onClick={() => chat.mutate(t('historySummaryPrompt'))}>
                 {t('historySummarize')}
               </Button>
+              {jobPending && (
+                <Button type="button" disabled={cancel.isPending} onClick={() => cancel.mutate()}>
+                  {t('historyCancelAnalysis')}
+                </Button>
+              )}
+              {!chatPending && job && ['failed', 'interrupted', 'canceled'].includes(job.status) && (
+                <Button type="button" onClick={() => chat.mutate(job.question)}>
+                  {t('historyRetry')}
+                </Button>
+              )}
             </div>
           </form>
+          {jobPending && (
+            <p role="status" className="text-ep-muted text-sm">
+              {t('historyWorkerHint')}{' '}
+              {job.progress
+                ? `${t('historyJobProgress')} ${job.progress.completed}/${job.progress.total}`
+                : t('historyThinking')}
+            </p>
+          )}
+          {job?.status === 'canceled' && (
+            <p role="status" className="text-ep-muted text-sm">
+              {t('historyJobCanceled')}
+            </p>
+          )}
 
           {/* Error — immediately below the buttons so user sees it */}
           {chatError && (
@@ -203,13 +213,17 @@ const MeetingDetail = ({
                   className={`text-xs font-semibold ${message.role === 'user' ? 'text-[var(--ep-accent)]' : 'text-[var(--ep-success)]'}`}>
                   {message.role === 'user' ? t('historyYou') : '🤖 AI'}
                 </p>
-                <div className="whitespace-pre-wrap break-words text-sm leading-relaxed">{message.text}</div>
+                {message.role === 'assistant' ? (
+                  <MarkdownMessage text={message.text} />
+                ) : (
+                  <div className="whitespace-pre-wrap break-words text-sm leading-relaxed">{message.text}</div>
+                )}
               </div>
             ))}
             {chatPending && (
               <div className="space-y-1">
                 <p className="text-xs font-semibold text-[var(--ep-accent)]">{t('historyYou')}</p>
-                <p className="whitespace-pre-wrap break-words text-sm">{lastChat?.question}</p>
+                <p className="whitespace-pre-wrap break-words text-sm">{jobPending ? job.question : chat.variables}</p>
               </div>
             )}
             {chatPending && (
@@ -248,7 +262,7 @@ const History = () => {
     queryFn: () => request('history-get', { id: currentId }),
     enabled: Boolean(currentId),
     retry: false,
-    refetchInterval: query.data?.activeId === currentId ? 5000 : false,
+    refetchInterval: 3000,
   });
   const selected = detail.data?.meeting;
   const outsideFilter = selected && !meetings.some(meeting => meeting.id === selected.id);
@@ -327,6 +341,7 @@ const History = () => {
               <MeetingDetail
                 key={selected.id}
                 meeting={selected}
+                job={detail.data?.job ?? null}
                 active={query.data?.activeId === selected.id}
                 onDeleted={() => setSelectedId(current => (current === selected.id ? null : current))}
                 question={drafts[selected.id] ?? ''}

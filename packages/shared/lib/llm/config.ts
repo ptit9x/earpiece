@@ -2,7 +2,16 @@
 // @ts-nocheck
 // Central defaults and storage access. Everything the user can tune lives here.
 
-export const ZHIPU_BASE_URL = 'https://api.z.ai/api/coding/paas/v4';
+export const ZHIPU_BASE_URL = 'https://api.z.ai/api/paas/v4';
+export const ZHIPU_CODING_BASE_URL = 'https://api.z.ai/api/coding/paas/v4';
+
+export function providerBaseUrl(cfg) {
+  return cfg.provider === 'zhipu'
+    ? cfg.zhipuApiMode === 'coding'
+      ? ZHIPU_CODING_BASE_URL
+      : ZHIPU_BASE_URL
+    : cfg.baseUrl;
+}
 
 export const DEFAULTS = {
   // Identity: how the user is addressed in meetings. Nicknames and common
@@ -16,6 +25,7 @@ export const DEFAULTS = {
   // 'openai-compatible'-> any /chat/completions endpoint (OpenRouter, Groq,
   //                       a local server, ...) set via baseUrl
   provider: 'anthropic',
+  zhipuApiMode: 'standard' as 'standard' | 'coding',
   baseUrl: 'https://openrouter.ai/api/v1',
   apiKey: '',
   model: 'claude-haiku-4-5',
@@ -128,6 +138,8 @@ export async function getConfig() {
     delete stored.maxTokens;
     chrome.storage.local.remove('maxTokens').catch(() => {});
   }
+  // Preserve existing Coding Plan setups; never switch credentials silently.
+  if (stored.provider === 'zhipu' && stored.zhipuApiMode === undefined) stored.zhipuApiMode = 'coding';
   return { ...DEFAULTS, ...stored };
 }
 

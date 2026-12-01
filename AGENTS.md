@@ -4,7 +4,7 @@ Instructions for coding agents and contributors. Keep this file aligned with the
 
 ## Project and tooling
 
-Earpiece AI is a Chromium MV3 extension for meeting transcription, contextual reply suggestions, and Vietnamese translation. Forked from `Jonghakseo/chrome-extension-boilerplate-react-vite`.
+Earpiece AI is an experimental MIT-licensed open-source Chromium MV3 extension for meeting transcription, contextual reply suggestions, Vietnamese translation, and local meeting analysis. It uses user-supplied AI credentials; no hosted billing or bundled API quota is implemented. Forked from `Jonghakseo/chrome-extension-boilerplate-react-vite`.
 
 - Repository: `github.com/ptit9x/earpiece`.
 - Stack: React 19, TypeScript, Vite 6, Turborepo 2, Tailwind CSS 3, TanStack Query 5.
@@ -27,7 +27,8 @@ pages/
     features/session/useSession.ts # Panel runtime messaging and session state
     features/transcript/          # Transcript and per-turn actions
     features/suggestion/          # Reply options
-  options/src/                   # Settings and #history meeting library with AI chat/export
+  options/src/                   # Settings, #history library, and #history-worker/<meeting>/<job>
+    features/history/            # Markdown chat and separate analysis processing tab
   content/src/matches/all/       # Google Meet caption DOM observer
   content-ui/src/matches/all/    # Injected shadow-DOM boilerplate UI, not the reply panel
   content-runtime/, new-tab/, devtools/, devtools-panel/ # Remaining boilerplate
@@ -36,6 +37,8 @@ packages/
                                  # endpointing, ASR repair, prompts, clients and translation
   shared/lib/hooks/               # Config types and TanStack Query hooks
   shared/lib/query/               # Shared query client and keys
+  shared/lib/meeting-history.ts   # Archive queue, exports, bounded multi-section AI analysis
+  shared/lib/meeting-jobs.ts      # Durable job state and processing-tab ownership
   storage/lib/impl/               # Currently example theme storage; NOT the main settings store
   ui/                            # Shared components and design tokens
   i18n/locales/{en,vi}/           # Typed localization catalogs
@@ -46,17 +49,19 @@ There is no `pages/offscreen`, `pages/popup`, or `packages/shared/lib/messages.t
 
 ## Runtime flow and contracts
 
-1. Toolbar click opens the side panel via `chrome.sidePanel.setPanelBehavior`.
+1. Toolbar click pre-captures the tab stream ID before opening the side panel. Keyboard capture follows the same user-gesture ordering.
 2. The panel sends `start` with the active tab ID. The background requests a capture stream ID before storage/offscreen awaits, validates the meeting tab, creates the offscreen document, and starts tab capture and Web Speech before captions. Capture or recognition startup failures are returned to the panel.
-3. `pages/content` observes Google Meet captions and sends `caption` / `caption-status`. Zoom and Teams are manifest targets, but their caption adapters are not implemented.
+3. `pages/content` observes Google Meet captions and sends `caption` snapshots with a stable per-DOM-block `blockId`, plus `caption-status`. It skips controls and reattaches if Meet replaces the region. Zoom and Teams are manifest targets, but their caption adapters are not implemented.
 4. The offscreen document captures tab audio for remote voice activity and playback. Web Speech receives the live captured tab audio track through `recognition.start(track)`; it never requests microphone input. Speech recognition restarts on `end`.
 5. Captions take precedence and stop Web Speech. A 25-second caption watchdog falls back to speech. Caption names identify speakers; tab speech transcripts are labeled `remote`.
-6. Background processing: noise gate → vocabulary repair → conversation buffer → settle/endpoint detection → target detection → provider call → suggestion broadcast. Per-turn Vietnamese translation is cached in memory and invalidated when text changes.
-7. Providers dispatch through `packages/shared/lib/llm/llm.ts`: Anthropic, OpenAI-compatible endpoints, and Zhipu (`api.z.ai`).
+6. Speech processing: noise gate → vocabulary repair → conversation buffer → settle/endpoint detection → target detection → provider call → suggestion broadcast. Captions bypass the noise gate: single-word updates are valid transcript data. `CaptionTracker` reconstructs rolling windows; `upsertCaption` replaces the matching block, including earlier blocks in a merged turn. Revisions update timestamps, invalidate translations even for equal-length edits, and reschedule evaluation. Do not append revised tails or gate caption deltas.
+7. Providers dispatch through `packages/shared/lib/llm/llm.ts`: Anthropic, Gemini, OpenAI-compatible endpoints, and Z.ai. Use `providerBaseUrl` consistently for requests, model catalogs, and tests. Z.ai defaults to the standard API; legacy stored Zhipu configurations without `zhipuApiMode` retain Coding Plan routing with a visible warning. Never silently switch an existing key to a different entitlement/billing endpoint.
 
 Runtime messages currently use string `type` values, with optional `target: 'offscreen'` or `panel: true` routing. Request responses generally use `{ ok, ...result }` or `{ ok: false, error }`.
 
-- History requests: `history-list` (searchable metadata), `history-get` (selected meeting detail), `history-chat`, and `history-delete`; handled by the background. The options page hash route `#history` hosts the library.
+- History requests: `history-list` (searchable metadata), `history-get` (meeting plus durable job state), `history-chat` (enqueue, returning a job), and `history-delete`; handled by the background. `history-job-claim`, `history-job-progress`, and `history-job-finish` require the owning processing tab and matching job ID; `history-job-cancel` cancels and closes that tab. Update all consumers if changing these contracts.
+- `#history` hosts the library; `#history-worker/<meetingId>/<jobId>` runs provider fetches in a separate inactive extension tab. Do not move archive fetches back into the MV3 worker or assume an idle port keeps it alive. Jobs heartbeat every 20 seconds, deduplicate starts per meeting, and save final chat plus completion state together through the archive queue. Closed, discarded, navigated, or stale processing tabs become interrupted on reconciliation; retry is explicit, not an automatic paid replay. Browser/extension shutdown does not resume in-flight requests.
+- `askMeeting` partitions the entire transcript into bounded serialized sections, extracts evidence sequentially, and reduces notes before final synthesis. Chat context is bounded separately. Never drop older transcript turns to fit a request. Partial/empty/truncated provider output must not be presented as complete notes. Per-call timeout is 120 seconds; callers can cancel and receive progress. Multiple sections incur multiple provider calls.
 - Panel/config requests include `get-state`, `set-config`, `start`, `stop`, `panel-ready`, `force-suggest`, `translate-turn`, `list-scenarios`, `test-connection`, and `clear-context`.
 - Offscreen commands include `start-capture`, `stop-capture`, `start-stt`, and `stop-stt`.
 - Background events include `status`, `turn`, `interim`, `suggestion`, `source`, `warning`, and `dismiss`; check the sender and receiver for full payloads.
@@ -67,7 +72,7 @@ Runtime messages currently use string `type` values, with optional `target: 'off
 - `packages/shared/lib/llm/config.ts` defines `DEFAULTS`, `getConfig`, and `setConfig`. Settings are individual keys in `chrome.storage.local`, including the runtime-supplied API key.
 - `packages/shared/lib/hooks/use-config.ts` defines `EarpieceConfig`; keep types, defaults, settings controls, and background config mirrors aligned.
 - Prefer existing hooks in `use-config-queries.ts` for config, models, scenarios, and connection testing. Maintain query invalidation/cache updates when adding mutations.
-- Live context turns, capture state, and translation cache live in worker memory. Recognized transcript turns and AI chat are persisted per meeting in `chrome.storage.local` under `earpiece.meeting.<uuid>` through `packages/shared/lib/meeting-history.ts`. The archive is independent of the rolling context buffer. History mutations must use the background queue to prevent lost updates.
+- Live context turns, capture state, and translation cache live in worker memory. Recognized transcript turns and AI chat are persisted per meeting in `chrome.storage.local` under `earpiece.meeting.<uuid>` through `packages/shared/lib/meeting-history.ts`. The archive is independent of the rolling context buffer. History and analysis-job mutations must use the shared background queue to prevent lost updates. Job records live under `earpiece.analysis.<meetingId>`; do not store provider keys in job records. Completing/canceling old job IDs must never append stale or duplicate answers.
 - Several pipeline files use `@ts-nocheck` and disabled ESLint. A passing build does not prove those files are type-safe. Avoid expanding these suppressions.
 
 ## Hard rules and known limitations
@@ -79,7 +84,7 @@ Runtime messages currently use string `type` values, with optional `target: 'off
 5. SpeechRecognition requires a DOM and stays in the offscreen document. Preserve restart behavior, live tab-track input, audio playback, and resource cleanup.
 6. Chromium is the product target. Firefox scripts and manifest metadata remain from the template; do not add compatibility work without a request.
 7. Content scripts and web-accessible resources must stay limited to the existing meeting origins: Google Meet, Zoom, and Teams. Never widen to `<all_urls>`.
-8. Current host permissions cover Anthropic, OpenRouter, and Z.ai. Custom OpenAI-compatible URLs need permission review; URL normalization helpers do not themselves grant host access.
+8. Current host permissions cover Anthropic, Gemini, OpenRouter, and Z.ai. Custom OpenAI-compatible URLs need permission review; URL normalization helpers do not themselves grant host access.
 9. Never commit keys, tokens, real meeting transcripts, or credential-bearing logs. API keys are supplied at runtime through Options.
 10. Keyboard commands are `Alt+L` (toggle listening) and `Alt+D` (dismiss suggestion), as defined in the manifest.
 
@@ -97,10 +102,11 @@ pnpm e2e                             # Builds/zips, then runs WebdriverIO
 pnpm module-manager                  # Interactive boilerplate module management
 ```
 
-- `pnpm -F @extension/shared test` builds the package and runs Node tests for archive writes, export escaping, quota recovery, and AI prompt dispatch. There is no Vitest suite. `pnpm -F chrome-extension test` uses Node’s built-in test runner for offscreen track routing, restart/stop, and startup failure regressions with mocked browser boundaries; it does not replace manual Chrome verification.
-- For new pure logic tests, wire a runner in the owning package first. Prioritize caption deltas, buffer merging, target detection, endpointing, and provider response parsing.
+- `pnpm -F @extension/shared test` builds the package and runs Node tests for caption snapshots/revisions/rolling windows, archive writes, export escaping, quota recovery, provider dispatch, multi-section coverage/cancellation, and durable analysis job ownership/deduplication/interruption. There is no Vitest suite. `pnpm -F chrome-extension test` uses Node’s built-in test runner for offscreen track routing, restart/stop, and startup failure regressions with mocked browser boundaries; it does not replace manual Chrome verification.
+- For new pure logic tests, use the existing Node runner in shared or chrome-extension; wire a runner first only in packages without one. Prioritize caption deltas, buffer merging, target detection, endpointing, and provider response parsing.
 - Existing E2E tests include legacy popup/template assumptions. Inspect the specs and configuration before treating them as product coverage.
 - For capture/UI changes, manually load `dist/` in `chrome://extensions`, open an allowed meeting tab, and verify start/stop, permissions, audio playback, captions and fallback, suggestion/dismiss, translation, and settings persistence. Check both service-worker and offscreen consoles.
+- For history analysis changes, test closing/reopening History while the processing tab remains open, cancellation/retry, browser/worker restart, stale results, long transcripts with facts at the start/middle/end, section failure and output truncation. Use synthetic transcripts and mocked providers for automated tests; do not spend user API credits without task authorization.
 - Documentation-only changes need formatting and reference checks; do not claim runtime validation unless actually performed.
 
 ## Repo etiquette

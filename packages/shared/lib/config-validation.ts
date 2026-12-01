@@ -3,6 +3,7 @@ import type { EarpieceConfig } from './hooks/use-config.js';
 export const validateConfig = (patch: Partial<EarpieceConfig>): string | null => {
   if (patch.provider !== undefined && !['anthropic', 'gemini', 'zhipu', 'openai-compatible'].includes(patch.provider))
     return 'provider';
+  if (patch.zhipuApiMode !== undefined && !['standard', 'coding'].includes(patch.zhipuApiMode)) return 'zhipuApiMode';
   for (const key of ['apiKey', 'model'] as const) {
     if (patch[key] !== undefined && (typeof patch[key] !== 'string' || !patch[key].trim())) return key;
   }

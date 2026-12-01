@@ -114,6 +114,37 @@ export class ConversationBuffer {
     return turn;
   }
 
+  // Caption revisions replace their own block, including when several blocks
+  // have already been merged into one speaker turn.
+  upsertCaption({ blockId, speaker, text, ts }) {
+    const existing = this.turns.find(turn => turn.captionParts?.some(part => part.id === blockId));
+    if (existing) {
+      const part = existing.captionParts.find(part => part.id === blockId);
+      if (part.text === text) return null;
+      part.text = text;
+      existing.parts = existing.captionParts.map(part => part.text);
+      existing.text = existing.parts.join(' ').replace(/\s+/g, ' ').trim();
+      existing.ts = Math.max(existing.ts, ts);
+      return existing;
+    }
+    const before = this.lastTurn();
+    const previousText = before?.text;
+    const turn = this.append({ speaker, text, ts, mergePolicy: 'continuous', mergeWindowMs: 3500 });
+    if (!turn) return null;
+    if (!turn.captionParts) {
+      turn.captionParts =
+        before?.id === turn.id
+          ? [
+              { id: null, text: previousText },
+              { id: blockId, text },
+            ]
+          : [{ id: blockId, text }];
+    } else {
+      turn.captionParts.push({ id: blockId, text });
+    }
+    return turn;
+  }
+
   byId(id) {
     return this.turns.find(t => t.id === id) || null;
   }

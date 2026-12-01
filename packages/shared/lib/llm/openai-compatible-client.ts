@@ -219,6 +219,7 @@ export async function completeTextOpenAICompatible({
   system,
   user,
   disableThinking = true,
+  reasoningEffort,
   signal,
 }) {
   if (!apiKey) throw new ApiError('No API key set. Open the extension popup.', { status: 0 });
@@ -241,6 +242,7 @@ export async function completeTextOpenAICompatible({
     ],
   };
   if (disableThinking) payload.thinking = { type: 'disabled' };
+  if (reasoningEffort) payload.reasoning_effort = reasoningEffort;
 
   const res = await fetch(`${root}/chat/completions`, {
     method: 'POST',
@@ -266,6 +268,7 @@ export async function completeTextOpenAICompatible({
         system,
         user,
         disableThinking: false,
+        reasoningEffort,
         signal,
       });
     }
@@ -276,5 +279,10 @@ export async function completeTextOpenAICompatible({
   }
 
   const json = await res.json();
+  if (json?.choices?.[0]?.finish_reason === 'length')
+    throw new ApiError(
+      'The model cut off its answer. No complete notes were saved. Choose a model with a larger output budget.',
+      { status: 0 },
+    );
   return json?.choices?.[0]?.message?.content ?? '';
 }

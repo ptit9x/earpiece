@@ -158,7 +158,7 @@
     "message": "Hỏi AI về cuộc họp"
   },
   "historyAiNotice": {
-    "message": "Câu hỏi sẽ gửi bản chép lời và lịch sử chat gần đây đến nhà cung cấp AI đã cấu hình."
+    "message": "Câu hỏi sẽ gửi bản chép lời và đoạn chat gần đây đến nhà cung cấp AI đã chọn. Cuộc họp dài cần nhiều lệnh gọi API và có thể tốn thêm phí."
   },
   "historyChatEmpty": {
     "message": "Tạo biên bản hoặc hỏi về quyết định, công việc và bước tiếp theo."
@@ -336,5 +336,35 @@
   },
   "settingsFree": {
     "message": "MIỄN PHÍ"
+  },
+  "settingsZaiApiMode": {
+    "message": "Loại API Z.ai"
+  },
+  "settingsZaiApiHint": {
+    "message": "Dùng API key đúng loại endpoint đã chọn. Thay đổi này có thể ảnh hưởng chi phí."
+  },
+  "settingsZaiStandard": {
+    "message": "API thông thường (tính phí theo sử dụng)"
+  },
+  "settingsZaiCoding": {
+    "message": "Coding Plan (giới hạn công cụ)"
+  },
+  "settingsZaiCodingWarning": {
+    "message": "Endpoint Coding Plan cũ được giữ nguyên. Gói này giới hạn công cụ hỗ trợ; hãy dùng API thông thường và key tương ứng trừ khi Earpiece được cho phép rõ ràng."
+  },
+  "historyWorkerTitle": {
+    "message": "Đang phân tích cuộc họp"
+  },
+  "historyWorkerHint": {
+    "message": "Phân tích tiếp tục trong tab riêng. Giữ tab xử lý mở; bạn có thể đóng trang lịch sử."
+  },
+  "historyJobProgress": {
+    "message": "Số bước đã xong:"
+  },
+  "historyCancelAnalysis": {
+    "message": "Hủy phân tích"
+  },
+  "historyJobCanceled": {
+    "message": "Đã hủy phân tích. Không lưu câu trả lời mới."
   }
 }

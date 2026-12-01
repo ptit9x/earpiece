@@ -1,6 +1,6 @@
 # Earpiece AI 🎧
 
-> Your AI copilot in the call — live meeting transcription + AI answer suggestions for video call interviews on Google Meet, Zoom, and Microsoft Teams.
+> Open-source meeting assistant for Chrome: live transcripts, translation, AI reply suggestions, and local meeting notes. Bring your own AI API key.
 
 Earpiece AI is a Chrome extension (Manifest V3) that listens to your call, transcribes the other side in near-real time, and drafts short, spoken-style answer suggestions so you can respond faster and calmer in interviews and high-stakes meetings.
 
@@ -9,6 +9,20 @@ Earpiece AI is a Chrome extension (Manifest V3) that listens to your call, trans
 </p>
 
 Requires **Google Chrome 135 or newer** for speech recognition from captured tab audio.
+
+## Open-source status
+
+Earpiece AI is an experimental, MIT-licensed project. You can use, inspect, modify,
+and self-build it; there is no hosted account, billing service, or bundled AI quota.
+AI requests use your own provider credentials and may incur provider charges.
+Contributions and reproducible bug reports are welcome. Never include API keys,
+private meeting transcripts, or credential-bearing network requests in issues.
+
+Google Meet captions are the primary supported transcript source. Zoom and Teams
+web tabs can use captured-tab speech recognition, but do not have caption adapters.
+Multiple people sharing one meeting account appear under the same display name;
+voice-based speaker separation is not implemented. This project is not yet a
+production service or a guarantee of complete, accurate meeting minutes.
 
 ## How it works
 
@@ -29,13 +43,13 @@ Requires **Google Chrome 135 or newer** for speech recognition from captured tab
 - ✅ Audio waveform animation while waiting for speech
 - ✅ Manifest locked to meeting platforms only (no `<all_urls>`)
 - ✅ Local meeting library with searchable transcripts, AI meeting notes/chat, and CSV/Markdown export
-- 🔜 Draggable in-page panel, Alt+I toggle, per-site position memory
+- ✅ Markdown rendering for AI notes, including tables and code blocks
 
 ## Meeting library
 
 Open **History** from the side panel or **Meeting library** from Settings. Each listening session saves recognized transcript turns locally, independently of the rolling AI context buffer. Select a meeting to search/read its transcript, generate notes, ask follow-up questions, or export CSV/Markdown containing both transcript and AI chat. Older calls from before this feature cannot be recovered.
 
-AI notes and chat use the provider/model configured in Settings. Clicking Send or Generate meeting notes sends that meeting's transcript and recent chat to the configured provider. Storage and export work without an AI key. Very long meetings may exceed a provider's context limit; the app reports an error rather than silently dropping transcript content.
+AI notes and chat use the provider/model configured in Settings. Clicking Send or Generate meeting notes sends that meeting's transcript and recent chat to the configured provider. Storage and export work without an AI key. Long meetings are analyzed in bounded sections and combined into a final answer, rather than dropping the beginning. This requires multiple API calls and can cost more and take longer. If a section fails, the job reports failure instead of presenting partial notes as complete.
 
 Only recognized transcript text is archived: tab speech captures remote audio, while Google Meet captions can include your own speech and speaker names. This is not a full audio recording or offline transcription engine. Local extension storage is limited; export backups and delete old meetings when needed. Active meetings must be stopped before deletion.
 
@@ -44,6 +58,29 @@ Only recognized transcript text is archived: tab speech captures remote audio, w
 - Audio is processed by Chrome's built-in speech engine (Web Speech API sends audio to Google's speech servers — see [Chrome docs](https://developer.chrome.com/docs/web-platform/speech-api)).
 - Transcripts and questions are sent **only** to the API endpoint you configure (Anthropic by default). No telemetry, no third-party analytics.
 - Recognized transcripts and AI chats are saved in `chrome.storage.local` in this browser profile, along with settings. No audio files are saved. History persists across browser restarts until you delete it or uninstall the extension.
+
+## AI providers and background analysis
+
+Use standard API credentials for your provider. Z.ai standard API and Coding Plan
+credentials have different entitlements; the Coding Plan is restricted to supported
+tools. Do not assume a Coding Plan subscription authorizes Earpiece usage. Existing
+Coding Plan configurations are retained with a visible warning; choose the standard
+API endpoint and matching credentials explicitly for normal API use.
+
+Meeting analysis runs in a separate, inactive extension tab so closing History does
+not interrupt its network requests. Keep that processing tab open until completion.
+History shows progress and offers cancellation. Closing the processing tab or restarting
+Chrome interrupts the job; retry explicitly after reopening History. Successful answers
+are saved locally. In-flight provider requests cannot be resumed after browser shutdown.
+
+## Testing a development build
+
+After `pnpm build`, reload the unpacked extension at `chrome://extensions` and reload
+the meeting tab. Use synthetic or consented test material. Check incremental captions,
+caption corrections and scrolling, speaker changes, start/stop and speech fallback,
+translations, notes covering the start/middle/end of a long meeting, closing/reopening
+History during analysis, cancellation/retry, and persistence after browser restart.
+Do not assume a passing build proves real meeting or browser lifecycle behavior.
 
 ## Ethics
 

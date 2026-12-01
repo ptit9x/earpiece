@@ -13,7 +13,7 @@ const deferred = () => {
   });
   return { promise, resolve: resolvePromise, reject };
 };
-const setup = () => {
+const setup = (overrides = {}) => {
   const emitted = [];
   const timers = new Map();
   let command;
@@ -38,6 +38,9 @@ const setup = () => {
       return { ...config, ...patch };
     },
     validateConfig: () => null,
+    CaptionTracker: class {
+      clear() {}
+    },
     ConversationBuffer: class {
       recent() {
         return [];
@@ -48,7 +51,9 @@ const setup = () => {
     },
     ApiError: class extends Error {},
     findScenario: () => ({}),
+    getMeetingJob: async () => null,
     chrome: {
+      action: { onClicked: { addListener() {} } },
       runtime: {
         onConnect: { addListener() {} },
         onMessage: { addListener() {} },
@@ -67,11 +72,12 @@ const setup = () => {
       },
     },
   };
+  Object.assign(context, overrides);
   const source = readFileSync(resolve(__dirname, '../src/background/index.ts'), 'utf8')
     .replace(/import 'webextension-polyfill';/, '')
     .replace(/import \{[\s\S]*?\} from '@extension\/shared';/, '');
   runInNewContext(
-    `${source}\nglobalThis.api = { state, handleMessage, runLifecycle, requestSuggestion, forceSuggest, testConnection, translateTurn, invalidateTranslation };`,
+    `${source}\nglobalThis.api = { state, handleMessage, runLifecycle, requestSuggestion, forceSuggest, testConnection, translateTurn, invalidateTranslation, onCaption };`,
     context,
   );
   return { ...context.api, context, emitted, timers, command: name => command(name), writes: () => configWrites };
@@ -242,4 +248,43 @@ test('capture stream is requested before config reads and a failed start release
   await assert.rejects(start, /meeting tab/);
   assert.deepEqual(calls, ['capture', 'config']);
   assert.equal(env.state.lifecycle, null);
+});
+
+test('caption messages persist word-by-word snapshots and replace same-length corrections with fresh translations', async () => {
+  const { CaptionTracker } = await import('../../packages/shared/dist/lib/llm/caption-tracker.js');
+  const { ConversationBuffer } = await import('../../packages/shared/dist/lib/llm/conversation-buffer.js');
+  const { gate } = await import('../../packages/shared/dist/lib/llm/noise-gate.js');
+  const { normalizeSpeaker, isCaptionControlText } = await import(
+    '../../packages/shared/dist/lib/llm/caption-parse.js'
+  );
+  const saved = [];
+  const env = setup({
+    CaptionTracker,
+    ConversationBuffer,
+    gate,
+    normalizeSpeaker,
+    isCaptionControlText,
+    repairTranscript: text => ({ text, fixes: [] }),
+    getConfig: async () => ({ autoSuggest: false }),
+    saveMeetingTurn: async (_id, turn) => saved.push({ ...turn }),
+  });
+  env.state.buffer = new ConversationBuffer();
+  env.state.source = 'captions';
+  env.state.listening = true;
+  env.state.meetingId = 'synthetic';
+  const now = Date.now();
+  for (const text of ['We', 'We need', 'We need a map']) {
+    await env.onCaption({ name: 'Alice', text, blockId: 'a', ts: now });
+  }
+  const turn = env.state.buffer.lastTurn();
+  assert.equal(saved.length, 3);
+  assert.equal(saved[0].text, 'We');
+  assert.equal(turn.text, 'We need a map');
+  env.state.translations.set(turn.id, 'Old translation');
+  await env.onCaption({ name: 'Alice', text: 'We need a car', blockId: 'a', ts: now + 100 });
+  assert.equal(turn.text, 'We need a car');
+  assert.equal(turn.ts, now + 100);
+  assert.equal(env.state.translations.has(turn.id), false);
+  await env.onCaption({ name: '', text: 'arrow_downwardChuyển xuống dưới cùng.', blockId: 'control', ts: now });
+  assert.equal(saved.length, 4);
 });

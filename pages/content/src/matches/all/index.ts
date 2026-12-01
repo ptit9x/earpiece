@@ -18,10 +18,11 @@ let observer: MutationObserver | null = null;
 let scanTimer: ReturnType<typeof setInterval> | null = null;
 let active = false;
 
-// Track last text per speaker so we can compute deltas in the background.
-// The background already handles delta computation, so we just forward the
-// full current text for each speaker on every mutation.
+// Send changed snapshots per DOM block; identity lets the background replace
+// recognition revisions without replaying older visible caption blocks.
 const lastSent = new Map<string, string>();
+let blockIds = new WeakMap<Element, string>();
+let observedRegion: Element | null = null;
 
 // ---------------------------------------------------------------- selectors
 
@@ -93,8 +94,8 @@ const findCaptionRegion = (): Element | null => {
 
 // ---------------------------------------------------------------- observer
 
-const extractCaptions = (region: Element): Array<{ name: string; text: string }> => {
-  const results: Array<{ name: string; text: string }> = [];
+const extractCaptions = (region: Element): Array<{ name: string; text: string; blockId: string }> => {
+  const results: Array<{ name: string; text: string; blockId: string }> = [];
 
   // Each caption line in Google Meet is a top-level child of the region.
   // Structure (as of 2025–2026):
@@ -113,7 +114,9 @@ const extractCaptions = (region: Element): Array<{ name: string; text: string }>
   const items = region.children;
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
-    if (!(item instanceof HTMLElement)) continue;
+    if (!(item instanceof HTMLElement) || item.matches('button, [role="button"]')) continue;
+    if (!blockIds.has(item)) blockIds.set(item, crypto.randomUUID());
+    const blockId = blockIds.get(item)!;
 
     // Collect all divs that are NOT image containers.
     const divs: HTMLElement[] = [];
@@ -125,16 +128,18 @@ const extractCaptions = (region: Element): Array<{ name: string; text: string }>
     }
 
     if (divs.length < 2) {
-      // Possibly a single-div structure. Try extracting text from the whole item.
-      const text = item.textContent?.trim();
-      if (text) results.push({ name: '', text });
+      // Unknown structures may be controls, never treat them as speech.
       continue;
     }
 
     // First div → speaker name, last div → caption text.
     const name = divs[0].textContent?.trim() || '';
-    const text = divs[divs.length - 1].textContent?.trim() || '';
-    if (text) results.push({ name, text });
+    const content = divs[divs.length - 1].cloneNode(true) as HTMLElement;
+    content
+      .querySelectorAll('button, [role="button"], [aria-hidden="true"], .material-icons')
+      .forEach(el => el.remove());
+    const text = content.textContent?.trim() || '';
+    if (text) results.push({ name, text, blockId });
   }
 
   return results;
@@ -145,16 +150,19 @@ const onMutation = () => {
   if (!region) return;
 
   const captions = extractCaptions(region);
-  for (const { name, text } of captions) {
+  const visibleIds = new Set(captions.map(caption => caption.blockId));
+  for (const id of lastSent.keys()) if (!visibleIds.has(id)) lastSent.delete(id);
+  for (const { name, text, blockId } of captions) {
     if (!text) continue;
     // Only forward if the text actually changed for this speaker.
-    const key = name || '__anon__';
+    const key = blockId;
     if (lastSent.get(key) === text) continue;
     lastSent.set(key, text);
 
     try {
       chrome.runtime.sendMessage({
         type: 'caption',
+        blockId,
         name,
         text,
         ts: Date.now(),
@@ -200,6 +208,7 @@ const startObserving = () => {
 
   // MutationObserver on the caption region if it exists now.
   if (region) {
+    observedRegion = region;
     observer = new MutationObserver(onMutation);
     observer.observe(region, { childList: true, subtree: true, characterData: true });
     // Process whatever is already there.
@@ -213,7 +222,9 @@ const startObserving = () => {
       if (!active) return;
       const r = findCaptionRegion();
 
-      if (r && !observer) {
+      if (r && r !== observedRegion) {
+        observer?.disconnect();
+        observedRegion = r;
         // Caption region just appeared.
         observer = new MutationObserver(onMutation);
         observer.observe(r, { childList: true, subtree: true, characterData: true });
@@ -227,6 +238,7 @@ const startObserving = () => {
         // Caption region disappeared (user turned off captions).
         observer.disconnect();
         observer = null;
+        observedRegion = null;
         lastSent.clear();
         try {
           chrome.runtime.sendMessage({ type: 'caption-status', available: false });
@@ -242,6 +254,8 @@ const stopObserving = () => {
   active = false;
   observer?.disconnect();
   observer = null;
+  observedRegion = null;
+  blockIds = new WeakMap();
   if (scanTimer) {
     clearInterval(scanTimer);
     scanTimer = null;
