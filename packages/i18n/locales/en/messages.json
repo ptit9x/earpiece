@@ -83,7 +83,7 @@
     "message": "Transcript"
   },
   "panelTranscriptHint": {
-    "message": "click a line to answer · VI to translate"
+    "message": "Select text to copy; use Ask AI for suggestions"
   },
   "panelThinking": {
     "message": "Thinking…"
@@ -366,5 +366,23 @@
   },
   "historyJobCanceled": {
     "message": "Analysis canceled. No new answer was saved."
+  },
+  "historyRename": {
+    "message": "Rename"
+  },
+  "historyMeetingTitle": {
+    "message": "Conversation title"
+  },
+  "historySaveTitle": {
+    "message": "Save"
+  },
+  "panelPauseListening": {
+    "message": "Pause Listening"
+  },
+  "panelResumeListening": {
+    "message": "Resume Listening"
+  },
+  "panelEndListening": {
+    "message": "End session"
   }
 }

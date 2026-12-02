@@ -59,10 +59,13 @@ There is no `pages/offscreen`, `pages/popup`, or `packages/shared/lib/messages.t
 
 Runtime messages currently use string `type` values, with optional `target: 'offscreen'` or `panel: true` routing. Request responses generally use `{ ok, ...result }` or `{ ok: false, error }`.
 
-- History requests: `history-list` (searchable metadata), `history-get` (meeting plus durable job state), `history-chat` (enqueue, returning a job), and `history-delete`; handled by the background. `history-job-claim`, `history-job-progress`, and `history-job-finish` require the owning processing tab and matching job ID; `history-job-cancel` cancels and closes that tab. Update all consumers if changing these contracts.
+- History requests: `history-list` (searchable metadata), `history-get` (meeting plus durable job state), `history-rename` (`id`, trimmed `title` of 1–200 characters; returns the updated meeting), `history-chat` (enqueue, returning a job), and `history-delete`; handled by the background. `history-job-claim`, `history-job-progress`, and `history-job-finish` require the owning processing tab and matching job ID; `history-job-cancel` cancels and closes that tab. Update all consumers if changing these contracts.
 - `#history` hosts the library; `#history-worker/<meetingId>/<jobId>` runs provider fetches in a separate inactive extension tab. Do not move archive fetches back into the MV3 worker or assume an idle port keeps it alive. Jobs heartbeat every 20 seconds, deduplicate starts per meeting, and save final chat plus completion state together through the archive queue. Closed, discarded, navigated, or stale processing tabs become interrupted on reconciliation; retry is explicit, not an automatic paid replay. Browser/extension shutdown does not resume in-flight requests.
 - `askMeeting` partitions the entire transcript into bounded serialized sections, extracts evidence sequentially, and reduces notes before final synthesis. Chat context is bounded separately. Never drop older transcript turns to fit a request. Partial/empty/truncated provider output must not be presented as complete notes. Per-call timeout is 120 seconds; callers can cancel and receive progress. Multiple sections incur multiple provider calls.
-- Panel/config requests include `get-state`, `set-config`, `start`, `stop`, `panel-ready`, `force-suggest`, `translate-turn`, `list-scenarios`, `test-connection`, and `clear-context`.
+- Panel/config requests include `get-state`, `set-config`, `start`, `pause`, `resume`, `stop`, `panel-ready`, `force-suggest`, `translate-turn`, `list-scenarios`, `test-connection`, and `clear-context`.
+- Panel listening controls use `pause` to release capture while retaining the meeting ID and conversation buffer. `resume` restarts capture on the original meeting tab without creating an archive entry or broadcasting `session-reset`. `stop` finishes the meeting; the paused panel exposes it as End session. `get-state` and idle status events include `paused`. Pause/resume state is worker-memory-only; do not promise recovery across worker/browser restarts. Keyboard `Alt+L` still uses the start/stop lifecycle.
+- Transcript bubbles are selectable content with a separate Ask AI button. Keep text selection and copying free of suggestion side effects. Answer That is visible only with automatic suggestions disabled and at least one non-`me` turn.
+- History uses a pencil icon beside the detail title and a trash icon on each list item, with accessible labels and tooltips. Preserve Save/Cancel for renaming, delete confirmation/error display, query cache updates, and background rejection of deletion for both listening and paused meetings. Rename through the shared archive queue to preserve concurrent transcript/chat writes; deletion cancels the associated analysis job.
 - Offscreen commands include `start-capture`, `stop-capture`, `start-stt`, and `stop-stt`.
 - Background events include `status`, `turn`, `interim`, `suggestion`, `source`, `warning`, and `dismiss`; check the sender and receiver for full payloads.
 - Update all senders and receivers together when changing a message. A typed shared contract remains future work; do not assume one already exists.
@@ -102,10 +105,11 @@ pnpm e2e                             # Builds/zips, then runs WebdriverIO
 pnpm module-manager                  # Interactive boilerplate module management
 ```
 
-- `pnpm -F @extension/shared test` builds the package and runs Node tests for caption snapshots/revisions/rolling windows, archive writes, export escaping, quota recovery, provider dispatch, multi-section coverage/cancellation, and durable analysis job ownership/deduplication/interruption. There is no Vitest suite. `pnpm -F chrome-extension test` uses Node’s built-in test runner for offscreen track routing, restart/stop, and startup failure regressions with mocked browser boundaries; it does not replace manual Chrome verification.
+- `pnpm -F @extension/shared test` builds the package and runs Node tests for caption snapshots/revisions/rolling windows, archive writes, export escaping, quota recovery, provider dispatch, multi-section coverage/cancellation, and durable analysis job ownership/deduplication/interruption. There is no Vitest suite. `pnpm -F chrome-extension test` uses Node’s built-in test runner for offscreen track routing, restart/stop, and startup failure and pause/resume archive-preservation/retry regressions with mocked browser boundaries; it does not replace manual Chrome verification.
 - For new pure logic tests, use the existing Node runner in shared or chrome-extension; wire a runner first only in packages without one. Prioritize caption deltas, buffer merging, target detection, endpointing, and provider response parsing.
 - Existing E2E tests include legacy popup/template assumptions. Inspect the specs and configuration before treating them as product coverage.
-- For capture/UI changes, manually load `dist/` in `chrome://extensions`, open an allowed meeting tab, and verify start/stop, permissions, audio playback, captions and fallback, suggestion/dismiss, translation, and settings persistence. Check both service-worker and offscreen consoles.
+- For capture/UI changes, manually load `dist/` in `chrome://extensions`, open an allowed meeting tab, and verify start/pause/resume/end, transcript selection/copy, automatic/manual suggestion controls, permissions, audio playback, captions and fallback, suggestion/dismiss, translation, and settings persistence. Check both service-worker and offscreen consoles.
+- For history UI changes, verify pencil-icon title editing (Save/Cancel, blank and overlong titles, persistence), trash-icon confirmation/cancel, deleting the selected or last item, and rejection of deletion while listening or paused.
 - For history analysis changes, test closing/reopening History while the processing tab remains open, cancellation/retry, browser/worker restart, stale results, long transcripts with facts at the start/middle/end, section failure and output truncation. Use synthetic transcripts and mocked providers for automated tests; do not spend user API credits without task authorization.
 - Documentation-only changes need formatting and reference checks; do not claim runtime validation unless actually performed.
 
@@ -122,11 +126,11 @@ pnpm module-manager                  # Interactive boilerplate module management
 
 Project skills live in `.agents/skills/` and are available from the next turn. Read the relevant `SKILL.md` before use; install does not mean every workflow should run on every task.
 
-| Skill | When to use | Source |
-| --- | --- | --- |
-| `react-doctor` | After React implementation changes or for a React review | Copied from the existing local skill |
-| `playwright` | Browser UI inspection, screenshots, and interactive flow debugging | `openai/skills`, curated |
-| `security-best-practices` | Explicit JavaScript/TypeScript or React security review requests | `openai/skills`, curated |
-| `gh-fix-ci` | Requested diagnosis or repair of GitHub Actions PR checks | `openai/skills`, curated |
+| Skill                     | When to use                                                        | Source                               |
+| ------------------------- | ------------------------------------------------------------------ | ------------------------------------ |
+| `react-doctor`            | After React implementation changes or for a React review           | Copied from the existing local skill |
+| `playwright`              | Browser UI inspection, screenshots, and interactive flow debugging | `openai/skills`, curated             |
+| `security-best-practices` | Explicit JavaScript/TypeScript or React security review requests   | `openai/skills`, curated             |
+| `gh-fix-ci`               | Requested diagnosis or repair of GitHub Actions PR checks          | `openai/skills`, curated             |
 
 For the repo-local Playwright installation, use `PWCLI="$PWD/.agents/skills/playwright/scripts/playwright_cli.sh"` from the repository root instead of the skill's user-global path example. Playwright automation supplements the existing WebdriverIO suite; installing the skill does not add extension E2E coverage. Security references provide general web/React guidance, not a complete MV3 audit. GitHub workflows require an authenticated `gh` CLI when invoked.

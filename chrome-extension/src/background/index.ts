@@ -10,6 +10,7 @@ import {
   listMeetings,
   getMeeting,
   deleteMeeting,
+  renameMeeting,
   startMeetingJob,
   getMeetingJob,
   claimMeetingJob,
@@ -79,6 +80,7 @@ const state = {
   suggestionRequest: 0,
   translationRequests: new Map(),
   meetingId: null,
+  paused: false,
   tabId: null,
   // Stream ID pre-captured when the user clicks the toolbar icon (the only
   // moment Chrome grants activeTab for the target tab).
@@ -158,6 +160,9 @@ async function handleMessage(msg, sender) {
     case 'history-get':
       return { meeting: await getMeeting(msg.id), job: await getMeetingJob(msg.id) };
 
+    case 'history-rename':
+      return { meeting: await renameMeeting(msg.id, msg.title) };
+
     case 'history-delete':
       if (msg.id === state.meetingId) throw new Error('Stop listening before deleting this meeting.');
       await cancelMeetingJob(msg.id);
@@ -190,6 +195,7 @@ async function handleMessage(msg, sender) {
         source: state.source,
         translations: Object.fromEntries(state.translations),
         listening: state.listening,
+        paused: state.paused,
         tabId: state.tabId,
         turns: state.buffer.recent(6),
         lastSuggestion: state.lastSuggestion,
@@ -210,6 +216,13 @@ async function handleMessage(msg, sender) {
 
     case 'start':
       return runLifecycle(() => startListening(msg.tabId ?? sender?.tab?.id, msg.streamId));
+
+    case 'resume':
+      if (!state.paused) throw new Error('No paused meeting to resume.');
+      return runLifecycle(() => startListening(state.tabId));
+
+    case 'pause':
+      return runLifecycle(() => stopListening(true));
 
     case 'stop':
       return runLifecycle(stopListening);
@@ -263,7 +276,7 @@ async function handleMessage(msg, sender) {
       // The side panel can be opened mid-meeting; replay the current state so
       // it is not blank until the next utterance.
       if (state.lastSuggestion) sendToPanel({ type: 'suggestion', suggestion: state.lastSuggestion });
-      sendToPanel({ type: 'status', status: state.listening ? 'listening' : 'idle' });
+      sendToPanel({ type: 'status', status: state.listening ? 'listening' : 'idle', paused: state.paused });
       return {};
 
     case 'force-suggest':
@@ -366,16 +379,19 @@ async function startListening(tabId, preStreamId) {
     url.hostname.endsWith('.teams.microsoft.com');
   if (!isMeeting) throw new Error('Switch to a Google Meet, Zoom, or Teams meeting tab and try again.');
 
+  const resuming = state.paused && state.tabId === tabId && Boolean(state.meetingId);
+  if (state.paused && !resuming) await stopListening();
   state.tabId = tabId;
-  state.buffer = new ConversationBuffer({
-    maxTurns: 40,
-    maxAgeMs: cfg.contextMaxAgeMs,
-  });
+  if (!resuming)
+    state.buffer = new ConversationBuffer({
+      maxTurns: 40,
+      maxAgeMs: cfg.contextMaxAgeMs,
+    });
   state.lastError = null;
   state.lastSuggestion = null;
   state.inflight?.abort();
   state.inflight = null;
-  broadcast({ type: 'session-reset', requestId: ++state.suggestionRequest });
+  if (!resuming) broadcast({ type: 'session-reset', requestId: ++state.suggestionRequest });
   state.droppedCount = 0;
   state.debugAllRemote = Boolean(cfg.debugAllRemote);
   mirrorConfig(cfg);
@@ -384,19 +400,22 @@ async function startListening(tabId, preStreamId) {
   state.lastCaptionTs = 0;
   state.activity = [];
   captionState.clear();
-  state.translations.clear();
+  if (!resuming) state.translations.clear();
   try {
-    const meeting = await createMeeting(tab.title || 'Meeting');
-    state.meetingId = meeting.id;
+    if (!resuming) {
+      const meeting = await createMeeting(tab.title || 'Meeting');
+      state.meetingId = meeting.id;
+    }
     await ensureOffscreen();
     const capture = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'start-capture', streamId });
     if (!capture?.ok) throw new Error(capture?.error || 'Could not capture meeting audio.');
     const recognition = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'start-stt', config: cfg });
     if (!recognition?.ok) throw new Error(recognition?.error || 'Could not start meeting transcription.');
     state.listening = true;
+    state.paused = false;
     await setConfig({ listening: true });
   } catch (error) {
-    await stopListening();
+    await stopListening(resuming);
     throw error;
   }
 
@@ -428,8 +447,9 @@ async function startListening(tabId, preStreamId) {
   return { listening: true };
 }
 
-async function stopListening() {
+async function stopListening(pause = false) {
   state.listening = false;
+  state.paused = pause && Boolean(state.meetingId);
   clearTimeout(state.settleTimer);
   clearTimeout(state.captionWatchdog);
   state.inflight?.abort();
@@ -456,7 +476,7 @@ async function stopListening() {
     /* no offscreen doc */
   }
 
-  if (state.meetingId) {
+  if (state.meetingId && !state.paused) {
     const id = state.meetingId;
     state.meetingId = null;
     try {
@@ -466,8 +486,8 @@ async function stopListening() {
     }
   }
   await setConfig({ listening: false });
-  broadcast({ type: 'status', status: 'idle' });
-  return { listening: false };
+  broadcast({ type: 'status', status: 'idle', paused: state.paused });
+  return { listening: false, paused: state.paused };
 }
 
 async function ensureOffscreen() {
@@ -483,7 +503,7 @@ async function ensureOffscreen() {
 }
 
 chrome.tabs.onRemoved.addListener(tabId => {
-  if (tabId === state.tabId && state.listening) stopListening();
+  if (tabId === state.tabId && (state.listening || state.paused)) stopListening();
 });
 
 chrome.commands.onCommand.addListener(async command => {

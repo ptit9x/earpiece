@@ -73,6 +73,17 @@ const finishMeeting = (id: string): Promise<void> =>
     await chrome.storage.local.set({ [PREFIX + id]: meeting });
   });
 
+const renameMeeting = (id: string, title: string): Promise<Meeting> =>
+  mutateMeetingData(async () => {
+    if (typeof title !== 'string' || !title.trim() || title.trim().length > 200) {
+      throw new Error('Meeting title must contain 1–200 characters.');
+    }
+    const meeting = await getMeeting(id);
+    meeting.title = title.trim();
+    await chrome.storage.local.set({ [PREFIX + id]: meeting });
+    return meeting;
+  });
+
 const deleteMeeting = (id: string): Promise<void> => mutateMeetingData(() => chrome.storage.local.remove(PREFIX + id));
 
 const appendMeetingChat = (id: string, messages: MeetingChat[]): Promise<Meeting> =>
@@ -272,6 +283,7 @@ export {
   saveMeetingTurn,
   finishMeeting,
   deleteMeeting,
+  renameMeeting,
   appendMeetingChat,
   exportMeetingCsv,
   exportMeetingMarkdown,

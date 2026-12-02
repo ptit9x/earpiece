@@ -8,6 +8,7 @@ import {
   listMeetings,
   appendMeetingChat,
   deleteMeeting,
+  renameMeeting,
   exportMeetingCsv,
   exportMeetingMarkdown,
   askMeeting,
@@ -257,4 +258,25 @@ test('section splitting bounds escaped text and oversized speaker labels without
   assert.ok(sections.at(-1).includes('END'));
   assert.ok(sections.every(section => JSON.stringify(section).length <= 18000));
   assert.throws(() => splitAnalysisSections(['text'], 0), /budget/);
+});
+
+test('renaming preserves concurrent transcript and chat writes and survives reload', async () => {
+  const meeting = await createMeeting('Original');
+  await Promise.all([
+    saveMeetingTurn(meeting.id, { id: 1, speaker: 'Alice', text: 'Synthetic turn', ts: 1 }),
+    renameMeeting(meeting.id, '  New title  '),
+    appendMeetingChat(meeting.id, [{ role: 'assistant', text: 'Synthetic notes', ts: 2 }]),
+    finishMeeting(meeting.id),
+  ]);
+  const saved = await getMeeting(meeting.id);
+  assert.equal(saved.title, 'New title');
+  assert.equal(saved.turns.length, 1);
+  assert.equal(saved.chat.length, 1);
+  assert.ok(saved.endedAt);
+  assert.equal((await listMeetings())[0].title, 'New title');
+  for (const title of ['', '   ', 'x'.repeat(201), null]) {
+    await assert.rejects(renameMeeting(meeting.id, title), /1–200/);
+  }
+  assert.equal((await getMeeting(meeting.id)).title, 'New title');
+  await assert.rejects(renameMeeting('missing', 'Title'), /not found/);
 });

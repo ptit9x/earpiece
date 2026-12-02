@@ -42,6 +42,8 @@ const MeetingDetail = ({
   setQuestion: (value: string) => void;
   onDeleted: () => void;
 }) => {
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState(meeting.title);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const client = useQueryClient();
@@ -69,6 +71,17 @@ const MeetingDetail = ({
     (job?.status === 'failed' || job?.status === 'interrupted'
       ? new Error(job.error || t('historyRequestError'))
       : null);
+  const rename = useMutation({
+    mutationFn: (title: string) => request('history-rename', { id: meeting.id, title }),
+    onSuccess: async result => {
+      setEditingTitle(false);
+      client.setQueryData(['meeting-detail', meeting.id], (previous: { job: MeetingJob | null } | undefined) => ({
+        ...previous,
+        meeting: result.meeting,
+      }));
+      await Promise.all([refresh(), refreshDetail()]);
+    },
+  });
   const remove = useMutation({
     mutationFn: () => request('history-delete', { id: meeting.id }),
     onSuccess: async () => {
@@ -88,7 +101,66 @@ const MeetingDetail = ({
   return (
     <article id="ep-meeting-detail" className="min-w-0 flex-1 space-y-5">
       <header className="space-y-3">
-        <h2 className="break-words text-xl font-semibold">{meeting.title}</h2>
+        {editingTitle ? (
+          <form
+            className="flex flex-wrap items-end gap-2"
+            onSubmit={event => {
+              event.preventDefault();
+              if (titleDraft.trim() && !rename.isPending) rename.mutate(titleDraft.trim());
+            }}>
+            <label className="min-w-0 flex-1 text-sm">
+              {t('historyMeetingTitle')}
+              <input
+                value={titleDraft}
+                onChange={event => setTitleDraft(event.target.value)}
+                maxLength={200}
+                required
+                disabled={rename.isPending}
+                className="border-ep-border bg-ep-surface mt-1 w-full rounded-lg border p-2"
+                onKeyDown={event => {
+                  if (event.key === 'Escape' && !rename.isPending) setEditingTitle(false);
+                }}
+              />
+            </label>
+            <Button type="submit" disabled={!titleDraft.trim() || rename.isPending}>
+              {t('historySaveTitle')}
+            </Button>
+            <Button type="button" disabled={rename.isPending} onClick={() => setEditingTitle(false)}>
+              {t('historyCancel')}
+            </Button>
+          </form>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="break-words text-xl font-semibold">{meeting.title}</h2>
+            <Button
+              variant="ghost"
+              className="shrink-0 p-2"
+              aria-label={t('historyRename')}
+              title={t('historyRename')}
+              onClick={() => {
+                setTitleDraft(meeting.title);
+                rename.reset();
+                setEditingTitle(true);
+              }}>
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={1.75}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="h-4 w-4">
+                <path d="m15 5 4 4M4 20l4-1L20 7a2.12 2.12 0 0 0-3-3L5 16z" />
+              </svg>
+            </Button>
+          </div>
+        )}
+        {rename.error && (
+          <p role="alert" className="text-[var(--ep-danger)]">
+            {rename.error.message}
+          </p>
+        )}
         <p className="text-ep-muted text-sm">
           {new Date(meeting.startedAt).toLocaleString()} · {meeting.turns.length} {t('historyTurns')}
           {active ? ` · ${t('historyRecording')}` : ''}
@@ -240,6 +312,93 @@ const MeetingDetail = ({
   );
 };
 
+const HistoryItem = ({
+  meeting,
+  selected,
+  active,
+  onSelect,
+  onDeleted,
+}: {
+  meeting: MeetingSummary;
+  selected: boolean;
+  active: boolean;
+  onSelect: () => void;
+  onDeleted: () => void;
+}) => {
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const client = useQueryClient();
+  const remove = useMutation({
+    mutationFn: () => request('history-delete', { id: meeting.id }),
+    onSuccess: async () => {
+      await client.cancelQueries({ queryKey: ['meeting-history'] });
+      client.setQueriesData<{ meetings: MeetingSummary[]; activeId: string | null }>(
+        { queryKey: ['meeting-history'] },
+        previous => previous && { ...previous, meetings: previous.meetings.filter(item => item.id !== meeting.id) },
+      );
+      onDeleted();
+      await client.cancelQueries({ queryKey: ['meeting-detail', meeting.id] });
+      client.removeQueries({ queryKey: ['meeting-detail', meeting.id] });
+      await client.invalidateQueries({ queryKey: ['meeting-history'] });
+    },
+  });
+  return (
+    <li className={`border-ep-border rounded-lg border ${selected ? 'bg-ep-surface-2' : ''}`}>
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          aria-current={selected ? 'true' : undefined}
+          onClick={onSelect}
+          className="min-w-0 flex-1 p-3 text-left">
+          <span className="block truncate text-sm font-medium">{meeting.title}</span>
+          <span className="text-ep-muted text-xs">
+            {new Date(meeting.startedAt).toLocaleString()} · {meeting.turnCount} {t('historyTurns')}
+          </span>
+        </button>
+        <button
+          type="button"
+          disabled={active || remove.isPending}
+          aria-label={`${t('historyDelete')}: ${meeting.title}`}
+          title={t('historyDelete')}
+          onClick={() => {
+            remove.reset();
+            setConfirmDelete(true);
+          }}
+          className="hover:bg-ep-surface-2 mr-2 shrink-0 rounded p-2 text-[var(--ep-danger)] disabled:cursor-not-allowed disabled:opacity-40">
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={1.75}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className="h-4 w-4">
+            <path d="M3 6h18M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M5 6l1 14a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1l1-14M10 10v7M14 10v7" />
+          </svg>
+        </button>
+      </div>
+      {confirmDelete && (
+        <div className="space-y-2 px-3 pb-3">
+          <p className="text-sm">{t('historyDeleteConfirm')}</p>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="danger" disabled={active || remove.isPending} onClick={() => remove.mutate()}>
+              {t('historyDelete')}
+            </Button>
+            <Button disabled={remove.isPending} onClick={() => setConfirmDelete(false)}>
+              {t('historyCancel')}
+            </Button>
+          </div>
+        </div>
+      )}
+      {remove.error && (
+        <p role="alert" className="px-3 pb-3 text-sm text-[var(--ep-danger)]">
+          {remove.error.message}
+        </p>
+      )}
+    </li>
+  );
+};
+
 const History = () => {
   const { isLight } = useStorage(exampleThemeStorage);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -302,18 +461,21 @@ const History = () => {
             />
             <ul className="max-h-[65vh] space-y-2 overflow-y-auto">
               {meetings.map(meeting => (
-                <li key={meeting.id}>
-                  <button
-                    type="button"
-                    aria-current={currentId === meeting.id ? 'true' : undefined}
-                    onClick={() => setSelectedId(meeting.id)}
-                    className={`border-ep-border w-full rounded-lg border p-3 text-left ${currentId === meeting.id ? 'bg-ep-surface-2' : ''}`}>
-                    <span className="block truncate text-sm font-medium">{meeting.title}</span>
-                    <span className="text-ep-muted text-xs">
-                      {new Date(meeting.startedAt).toLocaleString()} · {meeting.turnCount} {t('historyTurns')}
-                    </span>
-                  </button>
-                </li>
+                <HistoryItem
+                  key={meeting.id}
+                  meeting={meeting}
+                  selected={currentId === meeting.id}
+                  active={query.data?.activeId === meeting.id}
+                  onSelect={() => setSelectedId(meeting.id)}
+                  onDeleted={() => {
+                    setSelectedId(current => (current === meeting.id ? null : current));
+                    setDrafts(previous => {
+                      const next = { ...previous };
+                      delete next[meeting.id];
+                      return next;
+                    });
+                  }}
+                />
               ))}
             </ul>
           </aside>

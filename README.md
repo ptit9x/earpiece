@@ -28,18 +28,21 @@ production service or a guarantee of complete, accurate meeting minutes.
 
 1. Open a meeting (Meet / Zoom / Teams) — click the Earpiece AI toolbar icon to open the **side panel**.
 2. Pick a **context** from the dropdown (e.g. _Team discussion_, _Technical interview_, _Behavioral interview_) so the AI knows how to help.
-3. Click **Start listening** — the extension captures the tab's audio (`chrome.tabCapture`), so it hears the *other side* only (your own mic is not duplicated).
+3. Click **Start listening** — the extension captures the tab's audio (`chrome.tabCapture`), so it hears the _other side_ only (your own mic is not duplicated).
 4. Speech is transcribed in an offscreen document via the Web Speech API (free, no API key needed; supports `vi-VN`, `en-US`, `ja-JP`).
-5. When the interviewer asks something, click the transcript line — or hit **✨ Answer that** — and an OpenAI-compatible API drafts a short answer you can copy or adapt.
+5. Keep **Auto suggest** enabled for automatic reply suggestions, or use **Ask AI** below a transcript turn to request one manually. **✨ Answer that** appears only when automatic suggestions are off and another speaker has a transcript turn. Requests use the provider and model configured in Settings.
+6. Select transcript text to copy a passage, or use the clipboard button to copy a complete turn. Translation text is selectable too; selecting text does not request an AI suggestion.
+7. Click **Pause Listening** to release audio capture, then **Resume Listening** to continue the same meeting and transcript. While paused, choose **End session** to finish; the next Start creates a new meeting. Pause/resume state is held in service-worker memory and does not survive a worker or browser restart.
 
 ## Features
 
 - ✅ MV3 scaffold on [Jonghakseo's boilerplate](https://github.com/Jonghakseo/chrome-extension-boilerplate-react-vite) (React + Vite + Turborepo + Tailwind)
-- ✅ Bilingual UI: English + Vietnamese (`click a line to answer · VI to translate`)
+- ✅ English and Vietnamese UI labels for session and history controls
 - ✅ Side panel opens on toolbar click (`openPanelOnActionClick`)
 - ✅ Context dropdown — switch between _Team discussion_, _Technical interview_, _Behavioral interview_, etc.
 - ✅ Live transcription (Web Speech API in offscreen document)
-- ✅ AI answer suggestions via **✨ Answer that** button (bring your own OpenAI-compatible API key)
+- ✅ Automatic reply suggestions and per-turn **Ask AI** controls (bring your own provider API key)
+- ✅ Selectable transcript text, per-turn copy/translation, and pause/resume within the current session
 - ✅ Audio waveform animation while waiting for speech
 - ✅ Manifest locked to meeting platforms only (no `<all_urls>`)
 - ✅ Local meeting library with searchable transcripts, AI meeting notes/chat, and CSV/Markdown export
@@ -49,9 +52,13 @@ production service or a guarantee of complete, accurate meeting minutes.
 
 Open **History** from the side panel or **Meeting library** from Settings. Each listening session saves recognized transcript turns locally, independently of the rolling AI context buffer. Select a meeting to search/read its transcript, generate notes, ask follow-up questions, or export CSV/Markdown containing both transcript and AI chat. Older calls from before this feature cannot be recovered.
 
+Use the **pencil icon** beside the selected meeting title to rename it. Save or cancel the edit; titles must contain 1–200 characters after trimming whitespace. Renaming preserves the transcript and AI chat, updates the library list, and is saved locally.
+
+Use the **trash icon** on a library item to delete it without opening its details, then confirm **Delete** or choose **Cancel**. The detail view also has a Delete action. Deletion removes the local meeting transcript, AI chat, and associated analysis job; any processing tab is canceled and closed. Listening and paused meetings cannot be deleted: pause, then choose **End session** first.
+
 AI notes and chat use the provider/model configured in Settings. Clicking Send or Generate meeting notes sends that meeting's transcript and recent chat to the configured provider. Storage and export work without an AI key. Long meetings are analyzed in bounded sections and combined into a final answer, rather than dropping the beginning. This requires multiple API calls and can cost more and take longer. If a section fails, the job reports failure instead of presenting partial notes as complete.
 
-Only recognized transcript text is archived: tab speech captures remote audio, while Google Meet captions can include your own speech and speaker names. This is not a full audio recording or offline transcription engine. Local extension storage is limited; export backups and delete old meetings when needed. Active meetings must be stopped before deletion.
+Only recognized transcript text is archived: tab speech captures remote audio, while Google Meet captions can include your own speech and speaker names. This is not a full audio recording or offline transcription engine. Local extension storage is limited; export backups and delete old meetings when needed. Active or paused meetings must be ended before deletion.
 
 ## Privacy
 
@@ -77,9 +84,13 @@ are saved locally. In-flight provider requests cannot be resumed after browser s
 
 After `pnpm build`, reload the unpacked extension at `chrome://extensions` and reload
 the meeting tab. Use synthetic or consented test material. Check incremental captions,
-caption corrections and scrolling, speaker changes, start/stop and speech fallback,
+caption corrections and scrolling, speaker changes, start/pause/resume/end and speech fallback,
 translations, notes covering the start/middle/end of a long meeting, closing/reopening
 History during analysis, cancellation/retry, and persistence after browser restart.
+Also check text selection/copy without triggering suggestions, automatic/manual suggestion
+controls, title editing with Save/Cancel and blank-title rejection, and trash-icon deletion
+with confirmation. Verify resume retains the same transcript and archive entry, uses the
+original meeting tab, and can be retried after capture or recognition startup fails.
 Do not assume a passing build proves real meeting or browser lifecycle behavior.
 
 ## Ethics
@@ -88,12 +99,12 @@ Earpiece AI is built as a **meeting and interview assistance tool** — drafting
 
 ## Permissions rationale
 
-| Permission | Why |
-|---|---|
-| `storage` | Save settings, API key, panel position, session transcripts |
-| `tabCapture` | Capture meeting tab audio (the interviewer's side) |
-| `offscreen` | Run the Web Speech API — it needs a DOM, which the MV3 service worker lacks |
-| `sidePanel` | Chrome side panel UI (main interface) |
+| Permission   | Why                                                                         |
+| ------------ | --------------------------------------------------------------------------- |
+| `storage`    | Save settings, API key, panel position, session transcripts                 |
+| `tabCapture` | Capture meeting tab audio (the interviewer's side)                          |
+| `offscreen`  | Run the Web Speech API — it needs a DOM, which the MV3 service worker lacks |
+| `sidePanel`  | Chrome side panel UI (main interface)                                       |
 
 Content scripts are injected **only** into `meet.google.com`, `zoom.us`, and `teams.microsoft.com`.
 
@@ -107,7 +118,7 @@ pnpm zip          # pack dist/ → dist-zip/extension-*.zip
 pnpm type-check   # tsc -b across all packages
 ```
 
-**Load unpacked:** `chrome://extensions` → Developer mode → *Load unpacked* → select `dist/`.
+**Load unpacked:** `chrome://extensions` → Developer mode → _Load unpacked_ → select `dist/`.
 
 After rebuilding, click **Reload** on Earpiece in `chrome://extensions`, refresh the meeting tab, open the extension from that tab, and click **Start listening**. Play remote speech in the meeting: the transcript should follow the tab audio, not your microphone. Set the recognition language to match the call. Google Meet captions can take precedence when enabled.
 
@@ -119,7 +130,7 @@ Run audio-routing regressions with `pnpm -F chrome-extension test`.
 
 ```
 chrome-extension/        # manifest.ts + service worker (background)
-pages/                   # extension pages (side-panel, options, content-ui, offscreen, ...)
+pages/                   # extension pages (side-panel, options, content, content-ui, ...)
 packages/                # shared libs (storage, i18n, ui, vite-config, ...)
 ```
 

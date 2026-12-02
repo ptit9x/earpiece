@@ -4,6 +4,7 @@ import type { ScenarioInfo, Suggestion, Translation, Turn } from '../types';
 
 type SessionState = {
   listening: boolean;
+  paused: boolean;
   status: string;
   error: string;
   warning: string;
@@ -22,6 +23,7 @@ type SessionState = {
 };
 const INITIAL: SessionState = {
   listening: false,
+  paused: false,
   status: '',
   error: '',
   warning: '',
@@ -64,9 +66,16 @@ export const useSession = () => {
       switch (msg.type) {
         case 'status':
           if (msg.status === 'error') patch({ error: String(msg.detail || t('requestFailed')), thinking: false });
-          else if (msg.status === 'listening') patch({ listening: true, status: '', error: '' });
+          else if (msg.status === 'listening') patch({ listening: true, paused: false, status: '', error: '' });
           else if (msg.status === 'idle')
-            patch({ listening: false, status: '', warning: '', interim: '', thinking: false });
+            patch({
+              listening: false,
+              paused: Boolean(msg.paused),
+              status: '',
+              warning: '',
+              interim: '',
+              thinking: false,
+            });
           break;
         case 'thinking':
           patch({ thinking: true, suggestion: null, error: '' });
@@ -163,6 +172,7 @@ export const useSession = () => {
         requestId.current = res.requestId ?? 0;
         patch({
           listening: Boolean(res.listening),
+          paused: Boolean(res.paused),
           error: res.lastError || '',
           debugMode: Boolean(res.config?.debugAllRemote),
           activeScenario: res.config?.activeScenario || '',
@@ -202,20 +212,37 @@ export const useSession = () => {
     patch({ busy: true, error: '', status: state.listening ? t('panelStopping') : t('panelStarting') });
     try {
       if (state.listening) {
-        await send({ type: 'stop' });
-        patch({ listening: false, thinking: false });
+        const result = await send({ type: 'pause' });
+        patch({ listening: false, paused: Boolean(result.paused), thinking: false });
+      } else if (state.paused) {
+        await send({ type: 'resume' });
+        patch({ listening: true, paused: false });
       } else {
         const origin = Number(new URLSearchParams(window.location.search).get('tabId'));
         const [tab] = origin > 0 ? [{ id: origin }] : await chrome.tabs.query({ active: true, currentWindow: true });
         if (!tab?.id) throw new Error(t('panelNoTab'));
         await send({ type: 'start', tabId: tab.id });
-        patch({ listening: true });
+        patch({ listening: true, paused: false });
       }
     } catch (error) {
       patch({ error: error instanceof Error ? error.message : String(error) });
     } finally {
       operation.current = false;
       patch({ busy: false, status: '' });
+    }
+  };
+  const endListening = async () => {
+    if (operation.current) return;
+    operation.current = true;
+    patch({ busy: true, error: '' });
+    try {
+      await send({ type: 'stop' });
+      patch({ listening: false, paused: false, thinking: false });
+    } catch (error) {
+      patch({ error: error instanceof Error ? error.message : String(error) });
+    } finally {
+      operation.current = false;
+      patch({ busy: false });
     }
   };
   const suggestTurn = async (id?: number) => {
@@ -256,6 +283,7 @@ export const useSession = () => {
   return {
     ...state,
     toggleListening,
+    endListening,
     answerLast: () => suggestTurn(),
     suggestTurn,
     translateTurn,

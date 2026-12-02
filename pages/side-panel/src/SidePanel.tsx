@@ -74,11 +74,13 @@ const SidePanel = () => {
 
       <ControlBar
         listening={session.listening}
+        paused={session.paused}
         busy={session.busy}
         canAnswer={session.turns.some(turn => turn.speaker !== 'me')}
         thinking={session.thinking}
         autoSuggest={session.autoSuggest}
         onToggle={session.toggleListening}
+        onEnd={session.endListening}
         onAnswerLast={session.answerLast}
         onAutoSuggestChange={session.setAutoSuggest}
       />

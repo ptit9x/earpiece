@@ -288,3 +288,58 @@ test('caption messages persist word-by-word snapshots and replace same-length co
   await env.onCaption({ name: '', text: 'arrow_downwardChuyển xuống dưới cùng.', blockId: 'control', ts: now });
   assert.equal(saved.length, 4);
 });
+
+test('pause releases capture and resume preserves the meeting and buffer', async () => {
+  const env = setup();
+  const buffer = env.state.buffer;
+  let finished = 0;
+  let created = 0;
+  env.context.finishMeeting = async () => {
+    finished++;
+  };
+  env.context.createMeeting = async () => {
+    created++;
+    return { id: 'unexpected' };
+  };
+  env.context.chrome.offscreen = { closeDocument: async () => {} };
+  env.context.chrome.runtime.getContexts = async () => [{}];
+  env.context.chrome.tabs.sendMessage = async () => ({ ok: true });
+  env.context.chrome.tabs.get = async () => ({ url: 'https://meet.google.com/fixture' });
+  let capturedTab;
+  env.context.chrome.tabCapture = {
+    getMediaStreamId: async ({ targetTabId }) => {
+      capturedTab = targetTabId;
+      return 'fixture-stream';
+    },
+  };
+  env.state.listening = true;
+  env.state.meetingId = 'existing-meeting';
+  env.state.tabId = 42;
+  await env.handleMessage({ type: 'pause' });
+  assert.equal(env.state.paused, true);
+  assert.equal(env.state.listening, false);
+  assert.equal(finished, 0);
+  assert.ok(env.emitted.some(msg => msg.type === 'stop-capture'));
+  const sendMessage = env.context.chrome.runtime.sendMessage;
+  env.context.chrome.runtime.sendMessage = async msg =>
+    msg.type === 'start-stt' ? { ok: false, error: 'Fixture recognition failure' } : sendMessage(msg);
+  await assert.rejects(env.handleMessage({ type: 'resume' }), /Fixture recognition failure/);
+  assert.equal(env.state.paused, true);
+  assert.equal(env.state.meetingId, 'existing-meeting');
+  assert.equal(finished, 0);
+  env.context.chrome.runtime.sendMessage = sendMessage;
+  await env.handleMessage({ type: 'resume' });
+  assert.equal(capturedTab, 42);
+  assert.equal(env.state.listening, true);
+  assert.equal(env.state.paused, false);
+  assert.equal(env.state.meetingId, 'existing-meeting');
+  assert.equal(env.state.buffer, buffer);
+  assert.equal(created, 0);
+  assert.equal(
+    env.emitted.some(msg => msg.type === 'session-reset'),
+    false,
+  );
+  await env.handleMessage({ type: 'stop' });
+  assert.equal(finished, 1);
+  assert.equal(env.state.meetingId, null);
+});

@@ -51,12 +51,7 @@ const TurnBubble = ({ turn, trans, onSuggest, onTranslate, onCopy }: TurnProps) 
             </button>
           </div>
         )}
-        <button
-          id="ep-btn-auto-translate"
-          type="button"
-          onClick={() => onSuggest(turn.id)}
-          title={t('panelAskAi')}
-          aria-label={`${t('panelAskAi')}: ${text}`}
+        <div
           className={
             isMe
               ? 'animate-fade-in shadow-ep min-w-0 rounded-xl rounded-br-sm bg-gradient-to-br from-[var(--ep-accent)] to-[var(--ep-accent-2)] px-3.5 py-2 text-left text-[14px] leading-relaxed text-white'
@@ -67,8 +62,18 @@ const TurnBubble = ({ turn, trans, onSuggest, onTranslate, onCopy }: TurnProps) 
               {turn.speaker === 'remote' ? t('panelSpeakerThem').toUpperCase() : turn.speaker.toUpperCase()}
             </div>
           )}
-          <span className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{text}</span>
-        </button>
+          <span className="cursor-text select-text whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+            {text}
+          </span>
+          <button
+            type="button"
+            onClick={() => onSuggest(turn.id)}
+            title={t('panelAskAi')}
+            aria-label={t('panelAskAi')}
+            className="text-ep-muted mt-1 block rounded px-1 text-xs hover:underline">
+            {t('panelAskAi')}
+          </button>
+        </div>
         {isMe && (
           <div className="mt-1 flex gap-1 opacity-100 transition-opacity">
             <button
@@ -93,7 +98,7 @@ const TurnBubble = ({ turn, trans, onSuggest, onTranslate, onCopy }: TurnProps) 
       </div>
 
       {trans && !trans.pending && !trans.error && trans.vi && (
-        <div className="animate-fade-in border-[var(--ep-accent)]/50 text-ep-text mt-1 max-w-full border-l-2 pl-2 text-[12.5px] leading-relaxed">
+        <div className="animate-fade-in border-[var(--ep-accent)]/50 text-ep-text mt-1 max-w-full select-text border-l-2 pl-2 text-[12.5px] leading-relaxed">
           {trans.vi}
         </div>
       )}

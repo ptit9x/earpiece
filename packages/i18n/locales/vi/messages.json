@@ -83,7 +83,7 @@
     "message": "Đoạn hội thoại"
   },
   "panelTranscriptHint": {
-    "message": "bấm câu để hỏi AI · VI để dịch"
+    "message": "Bôi đen để sao chép; dùng Hỏi AI để gợi ý"
   },
   "panelThinking": {
     "message": "Đang suy nghĩ…"
@@ -366,5 +366,23 @@
   },
   "historyJobCanceled": {
     "message": "Đã hủy phân tích. Không lưu câu trả lời mới."
+  },
+  "historyRename": {
+    "message": "Đổi tên"
+  },
+  "historyMeetingTitle": {
+    "message": "Tên cuộc trò chuyện"
+  },
+  "historySaveTitle": {
+    "message": "Lưu"
+  },
+  "panelPauseListening": {
+    "message": "Tạm dừng nghe"
+  },
+  "panelResumeListening": {
+    "message": "Tiếp tục nghe"
+  },
+  "panelEndListening": {
+    "message": "Kết thúc phiên"
   }
 }
