@@ -34,6 +34,8 @@ import {
   allScenarios,
   suggestReply,
   translate,
+  splitTranscriptParagraphs,
+  transcriptTranslationKey,
   ApiError,
 } from '@extension/shared';
 
@@ -289,7 +291,7 @@ async function handleMessage(msg, sender) {
       return {};
 
     case 'translate-turn':
-      translateTurn(msg.turnId);
+      translateTurn(msg.turnId, msg.paragraph);
       return {};
 
     case 'list-scenarios': {
@@ -455,9 +457,14 @@ async function stopListening(pause = false) {
   state.inflight?.abort();
   state.inflight = null;
   broadcast({ type: 'suggestion-finished', requestId: ++state.suggestionRequest });
-  for (const [turnId, request] of state.translationRequests) {
+  for (const [key, request] of state.translationRequests) {
     request.abort();
-    broadcast({ type: 'translation', turnId, origin: state.buffer.byId(turnId)?.text, error: 'Translation canceled.' });
+    const [id, index] = String(key).split(':');
+    const turnId = Number(id);
+    const paragraph = index === undefined ? undefined : Number(index);
+    const text = state.buffer.byId(turnId)?.text || '';
+    const origin = paragraph === undefined ? text : splitTranscriptParagraphs(text)[paragraph];
+    broadcast({ type: 'translation', turnId, paragraph, origin, error: 'Translation canceled.' });
   }
   state.translationRequests.clear();
 
@@ -958,40 +965,50 @@ function sendToPanel(payload) {
 
 // ---------------------------------------------------------------- translation
 
-async function translateTurn(turnId) {
+async function translateTurn(turnId, paragraph) {
   const turn = state.buffer.byId(turnId);
-  if (!turn || state.translationRequests.has(turnId)) return;
-  const origin = turn.text;
-  const cached = state.translations.get(turnId);
+  if (!turn) return;
+  if (paragraph !== undefined && (!Number.isInteger(paragraph) || paragraph < 0)) return;
+  const key = transcriptTranslationKey(turnId, paragraph);
+  if (state.translationRequests.has(key)) return;
+  const origin = paragraph === undefined ? turn.text : splitTranscriptParagraphs(turn.text)[paragraph];
+  if (!origin) return;
+  const turnOrigin = turn.text;
+  const cached = state.translations.get(key);
   if (cached?.origin === origin) {
-    broadcast({ type: 'translation', turnId, ...cached });
+    broadcast({ type: 'translation', turnId, paragraph, ...cached });
     return;
   }
   const controller = new AbortController();
-  state.translationRequests.set(turnId, controller);
-  broadcast({ type: 'translation', turnId, pending: true, origin });
+  state.translationRequests.set(key, controller);
+  broadcast({ type: 'translation', turnId, paragraph, pending: true, origin });
   const timer = setTimeout(() => controller.abort(), 12000);
   try {
     const cfg = await getConfig();
     const vi = await translate(cfg, origin, controller.signal);
-    if (state.translationRequests.get(turnId) !== controller || state.buffer.byId(turnId)?.text !== origin) return;
+    if (state.translationRequests.get(key) !== controller || state.buffer.byId(turnId)?.text !== turnOrigin) return;
     if (!vi) throw new Error('Empty translation.');
-    state.translations.set(turnId, { vi, origin });
-    broadcast({ type: 'translation', turnId, vi, origin });
+    state.translations.set(key, { vi, origin });
+    broadcast({ type: 'translation', turnId, paragraph, vi, origin });
   } catch (err) {
-    if (state.translationRequests.get(turnId) === controller) {
+    if (state.translationRequests.get(key) === controller) {
       const error = err?.name === 'AbortError' ? 'Translation timed out.' : String(err?.message || err);
-      broadcast({ type: 'translation', turnId, error, origin });
+      broadcast({ type: 'translation', turnId, paragraph, error, origin });
     }
   } finally {
     clearTimeout(timer);
-    if (state.translationRequests.get(turnId) === controller) state.translationRequests.delete(turnId);
+    if (state.translationRequests.get(key) === controller) state.translationRequests.delete(key);
   }
 }
 
 // A merged turn's text changed, so any translation of it is stale.
 function invalidateTranslation(turnId) {
-  state.translations.delete(turnId);
-  state.translationRequests.get(turnId)?.abort();
-  state.translationRequests.delete(turnId);
+  const keys = new Set([...state.translations.keys(), ...state.translationRequests.keys()]);
+  for (const key of keys) {
+    if (String(key) === String(turnId) || String(key).startsWith(`${turnId}:`)) {
+      state.translations.delete(key);
+      state.translationRequests.get(key)?.abort();
+      state.translationRequests.delete(key);
+    }
+  }
 }

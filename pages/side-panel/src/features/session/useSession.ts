@@ -1,4 +1,5 @@
 import { t } from '@extension/i18n';
+import { splitTranscriptParagraphs, transcriptTranslationKey } from '@extension/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ScenarioInfo, Suggestion, Translation, Turn } from '../types';
 
@@ -114,7 +115,11 @@ export const useSession = () => {
           setState(s => {
             const previous = s.turns.find(item => item.id === turn.id);
             const translations = { ...s.translations };
-            if (previous?.text !== turn.text) delete translations[turn.id];
+            if (previous?.text !== turn.text) {
+              for (const key of Object.keys(translations)) {
+                if (key === String(turn.id) || key.startsWith(`${turn.id}:`)) delete translations[key];
+              }
+            }
             return {
               ...s,
               interim: '',
@@ -128,12 +133,16 @@ export const useSession = () => {
         }
         case 'translation':
           setState(s => {
-            if (s.turns.find(turn => turn.id === msg.turnId)?.text !== msg.origin) return s;
+            const turn = s.turns.find(turn => turn.id === msg.turnId);
+            const paragraph = typeof msg.paragraph === 'number' ? msg.paragraph : undefined;
+            const origin =
+              paragraph === undefined ? turn?.text : splitTranscriptParagraphs(turn?.text || '')[paragraph];
+            if (origin !== msg.origin) return s;
             return {
               ...s,
               translations: {
                 ...s.translations,
-                [String(msg.turnId)]: {
+                [transcriptTranslationKey(Number(msg.turnId), paragraph)]: {
                   vi: String(msg.vi || ''),
                   origin: String(msg.origin || ''),
                   pending: Boolean(msg.pending),
@@ -255,9 +264,9 @@ export const useSession = () => {
     }
   };
   const translateTurn = useCallback(
-    async (id: number) => {
+    async (id: number, paragraph?: number) => {
       try {
-        await send({ type: 'translate-turn', turnId: id });
+        await send({ type: 'translate-turn', turnId: id, paragraph });
       } catch (error) {
         patch({ error: error instanceof Error ? error.message : String(error) });
       }

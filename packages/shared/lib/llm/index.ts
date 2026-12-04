@@ -13,3 +13,5 @@ export { ApiError } from './claude-client.js';
 export { GEMINI_MODELS, GEMINI_DEFAULT_MODEL } from './gemini-client.js';
 
 export * from './caption-tracker.js';
+
+export * from './transcript-paragraphs.js';

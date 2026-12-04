@@ -1,4 +1,5 @@
 import { t } from '@extension/i18n';
+import { splitTranscriptParagraphs } from '@extension/shared';
 import { useEffect, useState } from 'react';
 import type { Suggestion } from '../types';
 
@@ -60,13 +61,6 @@ const SuggestionCard = ({ suggestion, thinking, message, onCopy }: Props) => {
     <section
       id="ep-suggestion"
       className="animate-slide-up ep-pulse-once border-ep-border-strong bg-ep-surface shadow-ep mx-4 mb-2 max-h-[45vh] flex-none overflow-y-auto rounded-xl border p-4 [overflow-wrap:anywhere]">
-      {suggestion.heard && (
-        <div className="mb-2.5">
-          <div className="text-ep-faint mb-0.5 text-[9px] font-bold uppercase tracking-[0.14em]">{t('panelHeard')}</div>
-          <div className="text-ep-muted text-[12px] italic leading-relaxed">“{suggestion.heard}”</div>
-        </div>
-      )}
-
       {suggestion.intent && (
         <div className="bg-[var(--ep-accent)]/12 mb-3 inline-flex max-w-full items-center rounded-full px-2.5 py-1 text-[11px] font-semibold text-[var(--ep-accent)]">
           <span className="truncate">{suggestion.intent}</span>
@@ -109,6 +103,21 @@ const SuggestionCard = ({ suggestion, thinking, message, onCopy }: Props) => {
           );
         })}
       </div>
+
+      {suggestion.heard && (
+        <details key={`${suggestion.ts}:${suggestion.heard}`} className="border-ep-border mt-3 border-t pt-2">
+          <summary className="text-ep-muted hover:text-ep-text cursor-pointer rounded text-[11px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ep-accent)]">
+            {t('panelHeard')}
+          </summary>
+          <div className="text-ep-muted mt-2 max-h-32 space-y-2 overflow-y-auto text-[12px] leading-relaxed">
+            {splitTranscriptParagraphs(suggestion.heard).map((paragraph, index) => (
+              <p key={index} className="select-text">
+                {paragraph}
+              </p>
+            ))}
+          </div>
+        </details>
+      )}
 
       {copyError && <p role="alert">{copyError}</p>}
       {typeof suggestion.latencyMs === 'number' && suggestion.latencyMs > 0 && (

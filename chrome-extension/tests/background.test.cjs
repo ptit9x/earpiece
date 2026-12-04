@@ -38,6 +38,8 @@ const setup = (overrides = {}) => {
       return { ...config, ...patch };
     },
     validateConfig: () => null,
+    transcriptTranslationKey: (id, paragraph) => (paragraph === undefined ? String(id) : `${id}:${paragraph}`),
+    splitTranscriptParagraphs: text => text.split('\n\n'),
     CaptionTracker: class {
       clear() {}
     },
@@ -342,4 +344,23 @@ test('pause releases capture and resume preserves the meeting and buffer', async
   await env.handleMessage({ type: 'stop' });
   assert.equal(finished, 1);
   assert.equal(env.state.meetingId, null);
+});
+
+test('paragraph translations target only their paragraph and invalidate together', async () => {
+  const env = setup();
+  const turn = { id: 1, text: 'First paragraph.\n\nSecond paragraph.' };
+  env.state.buffer.byId = () => turn;
+  const origins = [];
+  env.context.translate = async (_, origin) => {
+    origins.push(origin);
+    return `Translated: ${origin}`;
+  };
+  await env.translateTurn(1, 0);
+  await env.translateTurn(1, 1);
+  await env.translateTurn(1, 0);
+  assert.deepEqual(origins, ['First paragraph.', 'Second paragraph.']);
+  assert.equal(env.state.translations.size, 2);
+  assert.ok(env.emitted.some(msg => msg.paragraph === 1 && msg.vi === 'Translated: Second paragraph.'));
+  env.invalidateTranslation(1);
+  assert.equal(env.state.translations.size, 0);
 });

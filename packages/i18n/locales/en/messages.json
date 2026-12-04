@@ -98,7 +98,7 @@
     "message": "DEBUG — every voice counts as someone else"
   },
   "panelHeard": {
-    "message": "Heard"
+    "message": "Reply context"
   },
   "panelStopListening": {
     "message": "Stop listening"

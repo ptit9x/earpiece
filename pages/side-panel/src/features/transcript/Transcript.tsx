@@ -1,4 +1,5 @@
 import { t } from '@extension/i18n';
+import { splitTranscriptParagraphs, transcriptTranslationKey } from '@extension/shared';
 import type { Turn, Translation } from '../types';
 
 type Props = {
@@ -7,19 +8,20 @@ type Props = {
   autoTranslate: boolean;
   onAutoTranslateChange: (v: boolean) => void;
   onSuggest: (id: number) => void;
-  onTranslate: (id: number) => void;
+  onTranslate: (id: number, paragraph?: number) => void;
   onCopy: (text: string) => void;
 };
 
 type TurnProps = {
   turn: Turn;
+  paragraph: number;
   trans?: Translation;
   onSuggest: (id: number) => void;
-  onTranslate: (id: number) => void;
+  onTranslate: (id: number, paragraph?: number) => void;
   onCopy: (text: string) => void;
 };
 
-const TurnBubble = ({ turn, trans, onSuggest, onTranslate, onCopy }: TurnProps) => {
+const TurnBubble = ({ turn, paragraph, trans, onSuggest, onTranslate, onCopy }: TurnProps) => {
   const isMe = turn.speaker === 'me';
   const text = turn.parts?.length ? turn.parts.join(' ') : turn.text;
 
@@ -38,7 +40,7 @@ const TurnBubble = ({ turn, trans, onSuggest, onTranslate, onCopy }: TurnProps) 
               title={t('panelTranslate')}
               disabled={trans?.pending}
               aria-label={t('panelTranslate')}
-              onClick={() => onTranslate(turn.id)}>
+              onClick={() => onTranslate(turn.id, paragraph)}>
               🌐
             </button>
             <button
@@ -82,7 +84,7 @@ const TurnBubble = ({ turn, trans, onSuggest, onTranslate, onCopy }: TurnProps) 
               title={t('panelTranslate')}
               disabled={trans?.pending}
               aria-label={t('panelTranslate')}
-              onClick={() => onTranslate(turn.id)}>
+              onClick={() => onTranslate(turn.id, paragraph)}>
               🌐
             </button>
             <button
@@ -106,7 +108,7 @@ const TurnBubble = ({ turn, trans, onSuggest, onTranslate, onCopy }: TurnProps) 
       {trans?.error && (
         <div className="mt-1 text-[10px] text-[var(--ep-danger)]">
           {trans.error}{' '}
-          <button type="button" onClick={() => onTranslate(turn.id)} className="underline">
+          <button type="button" onClick={() => onTranslate(turn.id, paragraph)} className="underline">
             {t('historyRetry')}
           </button>
         </div>
@@ -148,16 +150,19 @@ const Transcript = ({
         </button>
       </div>
       <div className="flex flex-col gap-2.5 pr-1">
-        {turns.map(turn => (
-          <TurnBubble
-            key={turn.id}
-            turn={turn}
-            trans={translations[turn.id]}
-            onSuggest={onSuggest}
-            onTranslate={onTranslate}
-            onCopy={onCopy}
-          />
-        ))}
+        {turns.flatMap(turn =>
+          splitTranscriptParagraphs(turn.text).map((text, paragraph) => (
+            <TurnBubble
+              key={`${turn.id}:${paragraph}`}
+              turn={{ ...turn, text, parts: [text] }}
+              paragraph={paragraph}
+              trans={translations[transcriptTranslationKey(turn.id, paragraph)]}
+              onSuggest={onSuggest}
+              onTranslate={onTranslate}
+              onCopy={onCopy}
+            />
+          )),
+        )}
       </div>
     </div>
   );

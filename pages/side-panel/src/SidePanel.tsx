@@ -6,7 +6,13 @@ import SuggestionCard from './features/suggestion/SuggestionCard';
 import EmptyState from './features/transcript/EmptyState';
 import Transcript from './features/transcript/Transcript';
 import { t } from '@extension/i18n';
-import { useStorage, withErrorBoundary, withSuspense } from '@extension/shared';
+import {
+  splitTranscriptParagraphs,
+  transcriptTranslationKey,
+  useStorage,
+  withErrorBoundary,
+  withSuspense,
+} from '@extension/shared';
 import { exampleThemeStorage } from '@extension/storage';
 import { ErrorDisplay, LoadingSpinner, Select } from '@extension/ui';
 import { useEffect, useState } from 'react';
@@ -26,8 +32,13 @@ const SidePanel = () => {
   // Auto-translate: fire translation for remote turns that don't have one yet.
   useEffect(() => {
     if (!autoTranslate) return;
-    const pending = turns.filter(turn => turn.speaker !== 'me' && !translations[turn.id]);
-    pending.forEach(turn => translateTurn(turn.id));
+    turns
+      .filter(turn => turn.speaker !== 'me')
+      .forEach(turn => {
+        splitTranscriptParagraphs(turn.text).forEach((_, paragraph) => {
+          if (!translations[transcriptTranslationKey(turn.id, paragraph)]) void translateTurn(turn.id, paragraph);
+        });
+      });
   }, [autoTranslate, turns, translations, translateTurn]);
 
   const copyText = async (text: string) => {
